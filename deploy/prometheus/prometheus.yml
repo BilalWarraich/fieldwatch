@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  # DNS service discovery finds every API replica, so each instance is scraped.
+  - job_name: fieldwatch-api
+    dns_sd_configs:
+      - names: [api]
+        type: A
+        port: 3000
+    metrics_path: /metrics

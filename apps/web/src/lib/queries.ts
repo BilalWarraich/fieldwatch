@@ -1,0 +1,194 @@
+import type {
+  AuditEntry,
+  Comment,
+  CreatedInvite,
+  CreateObservationInput,
+  DashboardSummary,
+  Invite,
+  Member,
+  Observation,
+  Page,
+  Role,
+  Site,
+  SiteInput,
+  Status,
+  UpdateObservationInput,
+} from '@fieldwatch/shared';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from './api';
+
+export interface ObservationFilters {
+  status?: Status;
+  severity?: string;
+  siteId?: string;
+  assigneeId?: string;
+  overdue?: boolean;
+  q?: string;
+}
+
+export const keys = {
+  observations: (f?: ObservationFilters) => (f ? ['observations', f] : ['observations']) as readonly unknown[],
+  observation: (id: string) => ['observation', id] as const,
+  comments: (id: string) => ['comments', id] as const,
+  dashboard: () => ['dashboard'] as const,
+  sites: () => ['sites'] as const,
+  members: () => ['members'] as const,
+  invites: () => ['invites'] as const,
+  audit: () => ['audit'] as const,
+};
+
+function qs(f: ObservationFilters & { limit?: number; cursor?: string }): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '' && v !== false) p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
+/** The board loads one page of up to 200 recent items for the current filters. */
+export const useObservations = (f: ObservationFilters) =>
+  useQuery({
+    queryKey: keys.observations(f),
+    queryFn: () => api<Page<Observation>>(`/observations${qs({ ...f, limit: 200 })}`),
+    placeholderData: keepPreviousData,
+  });
+
+/** The list view pages through everything with the keyset cursor. */
+export const useObservationPages = (f: ObservationFilters) =>
+  useInfiniteQuery({
+    queryKey: [...keys.observations(f), 'pages'],
+    queryFn: ({ pageParam }) => api<Page<Observation>>(`/observations${qs({ ...f, limit: 25, cursor: pageParam })}`),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+
+export const useObservation = (id: string) =>
+  useQuery({ queryKey: keys.observation(id), queryFn: () => api<Observation>(`/observations/${id}`) });
+
+export const useComments = (id: string) =>
+  useQuery({ queryKey: keys.comments(id), queryFn: () => api<Comment[]>(`/observations/${id}/comments`) });
+
+export const useDashboard = () => useQuery({ queryKey: keys.dashboard(), queryFn: () => api<DashboardSummary>('/dashboard') });
+export const useSites = () => useQuery({ queryKey: keys.sites(), queryFn: () => api<Site[]>('/sites') });
+export const useMembers = () => useQuery({ queryKey: keys.members(), queryFn: () => api<Member[]>('/members') });
+export const useInvites = (enabled: boolean) =>
+  useQuery({ queryKey: keys.invites(), queryFn: () => api<Invite[]>('/invites'), enabled });
+export const useAudit = () =>
+  useInfiniteQuery({
+    queryKey: keys.audit(),
+    queryFn: ({ pageParam }) => api<Page<AuditEntry>>(`/audit${pageParam ? `?cursor=${pageParam}` : ''}`),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+
+function useInvalidate() {
+  const qc = useQueryClient();
+  return (...queryKeys: (readonly unknown[])[]) => Promise.all(queryKeys.map((queryKey) => qc.invalidateQueries({ queryKey })));
+}
+
+export function useCreateObservation() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (body: CreateObservationInput) => api<Observation>('/observations', { method: 'POST', body }),
+    onSuccess: () => invalidate(keys.observations(), keys.dashboard(), keys.sites()),
+  });
+}
+
+export function useUpdateObservation(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ version, ...body }: UpdateObservationInput & { version: number }) =>
+      api<Observation>(`/observations/${id}`, { method: 'PATCH', body, ifMatch: version }),
+    onSuccess: (o) => {
+      qc.setQueryData(keys.observation(id), o);
+      void qc.invalidateQueries({ queryKey: keys.observations() });
+    },
+  });
+}
+
+/**
+ * Optimistic transition: the card moves on the board immediately, and moves back if the
+ * server says no (wrong role, or someone else moved it first).
+ */
+export function useTransition() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, to, note }: { id: string; to: Status; note?: string }) =>
+      api<Observation>(`/observations/${id}/transitions`, { method: 'POST', body: { to, note } }),
+    onMutate: async ({ id, to }) => {
+      await qc.cancelQueries({ queryKey: keys.observations() });
+      const snapshot = qc.getQueriesData<Page<Observation>>({ queryKey: keys.observations() });
+      qc.setQueriesData<Page<Observation>>({ queryKey: keys.observations() }, (page) =>
+        page?.items ? { ...page, items: page.items.map((o) => (o.id === id ? { ...o, status: to } : o)) } : page,
+      );
+      return { snapshot };
+    },
+    onError: (_err, _vars, ctx) => ctx?.snapshot.forEach(([key, data]) => qc.setQueryData(key, data)),
+    onSuccess: (o) => qc.setQueryData(keys.observation(o.id), o),
+    onSettled: (_o, _e, { id }) =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: keys.observations() }),
+        qc.invalidateQueries({ queryKey: keys.comments(id) }),
+        qc.invalidateQueries({ queryKey: keys.dashboard() }),
+      ]),
+  });
+}
+
+export function useAssign(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (assigneeId: string | null) => api<Observation>(`/observations/${id}/assignee`, { method: 'PUT', body: { assigneeId } }),
+    onSuccess: (o) => {
+      qc.setQueryData(keys.observation(id), o);
+      void qc.invalidateQueries({ queryKey: keys.observations() });
+      void qc.invalidateQueries({ queryKey: keys.comments(id) });
+    },
+  });
+}
+
+export function useAddComment(id: string) {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (body: string) => api<Comment>(`/observations/${id}/comments`, { method: 'POST', body: { body } }),
+    onSuccess: () => invalidate(keys.comments(id), keys.observation(id)),
+  });
+}
+
+export function useCreateSite() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (body: SiteInput) => api<Site>('/sites', { method: 'POST', body }),
+    onSuccess: () => invalidate(keys.sites()),
+  });
+}
+
+export function useInvite() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (body: { email: string; role: Exclude<Role, 'owner'> }) => api<CreatedInvite>('/invites', { method: 'POST', body }),
+    onSuccess: () => invalidate(keys.invites(), keys.audit()),
+  });
+}
+
+export function useRevokeInvite() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/invites/${id}`, { method: 'DELETE' }),
+    onSuccess: () => invalidate(keys.invites()),
+  });
+}
+
+export function useChangeRole() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ userId, role }: { userId: string; role: Role }) => api<Member>(`/members/${userId}`, { method: 'PATCH', body: { role } }),
+    onSuccess: () => invalidate(keys.members(), keys.audit()),
+  });
+}
+
+export function useRemoveMember() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (userId: string) => api<void>(`/members/${userId}`, { method: 'DELETE' }),
+    onSuccess: () => invalidate(keys.members(), keys.observations()),
+  });
+}

@@ -1,0 +1,81 @@
+# Full stack: Postgres, Redis, two API replicas behind nginx (to show realtime fan-out
+# across instances), the web app, Prometheus and Grafana.
+#
+#   ./scripts/dev-secrets.sh      # writes .env with random local secrets (not committed)
+#   docker compose up --build
+#   open http://localhost:8080   (demo password: fieldwatch-demo)
+#   Grafana: http://localhost:3001 (anonymous viewer)
+
+x-api-env: &api-env
+  NODE_ENV: production
+  DATABASE_URL: postgres://fieldwatch_app:${APP_DB_PASSWORD:?run ./scripts/dev-secrets.sh first}@postgres:5432/fieldwatch
+  MIGRATION_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?run ./scripts/dev-secrets.sh first}@postgres:5432/fieldwatch
+  REDIS_URL: redis://redis:6379
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?run ./scripts/dev-secrets.sh first}
+  JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?run ./scripts/dev-secrets.sh first}
+  WEB_ORIGIN: http://localhost:8080
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./scripts/dev-secrets.sh first}
+      POSTGRES_DB: fieldwatch
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  # One-shot: apply migrations, create the app role, load demo data.
+  migrate:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    environment:
+      <<: *api-env
+      NODE_ENV: development
+    command: ["sh", "-c", "node dist/db/migrate.js && node dist/db/seed.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    environment: *api-env
+    deploy: { replicas: 2 }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  web:
+    build: { context: ., dockerfile: apps/web/Dockerfile }
+    ports: ["8080:80"]
+    depends_on: [api]
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes: [./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
+    ports: ["9090:9090"]
+    depends_on: [api]
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/fieldwatch.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3001:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  pgdata:

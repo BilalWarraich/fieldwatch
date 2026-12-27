@@ -1,0 +1,201 @@
+# Fieldwatch
+
+[![CI](https://github.com/BilalWarraich/fieldwatch/actions/workflows/ci.yml/badge.svg)](https://github.com/BilalWarraich/fieldwatch/actions/workflows/ci.yml)
+
+**A multi-tenant SaaS for safety observations and corrective actions.** Field inspectors report hazards from site, supervisors assign and verify fixes, and everyone in the organisation watches the board update live.
+
+It's a full-stack TypeScript monorepo: a NestJS API on Postgres and Redis, a React app, shared domain rules, and a Docker Compose stack with Prometheus and Grafana. The interesting parts are the ones that are easy to get wrong in real SaaS products: **tenant isolation enforced by the database**, **role and ownership rules shared by the API and UI**, **refresh-token rotation with theft detection**, **optimistic concurrency**, and **realtime fan-out across replicas**.
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+| Live corrective-action board | Observation workflow and activity |
+| --- | --- |
+| ![Board](docs/screenshots/board.png) | ![Observation](docs/screenshots/observation.png) |
+
+> Screenshots are produced by the Playwright suite against the seeded demo (`Update screenshots` workflow), so they always show the real app.
+
+## Try it
+
+```bash
+docker compose up --build
+```
+
+Then open <http://localhost:8080> and pick a demo account on the sign-in page. Every demo password is `fieldwatch-demo`.
+
+| Account | Role | Try this |
+| --- | --- | --- |
+| `sara@harborpoint.test` | Owner, and admin of a second org | Switch organisation in the sidebar; data changes completely |
+| `omar@harborpoint.test` | Admin | Assign, verify and close work; invite people |
+| `lina@harborpoint.test` | Inspector | Report a hazard; only your own items are draggable |
+| `client@harborpoint.test` | Viewer | Read-only everything |
+
+Open two browsers as different people and report something in one. It appears on the other's board within a second, with a toast. Compose runs **two API replicas** behind nginx, so that event usually crosses instances through Redis.
+
+Grafana is at <http://localhost:3001> (dashboard: *Fieldwatch API*), Prometheus at <http://localhost:9090>.
+
+## Features
+
+- **Organisations and roles.** Sign up to create an organisation as its owner. Invite people as admin, inspector or viewer with a single-use, expiring link. One account can belong to several organisations and switch between them.
+- **Observations.** Unsafe acts, unsafe conditions, near misses and positive observations, filed against a site, with severity, a per-org reference (`OBS-42`) and a due date that defaults from severity (critical: 24 h, low: 30 days).
+- **Corrective-action workflow.** Open → In progress → Resolved → Closed, with rework and reopen paths. Who may take each step depends on role *and* relationship to the record: the assignee resolves, a manager verifies and closes.
+- **Kanban board** with drag and drop. While you drag, only the columns you're allowed to drop into light up, and the move is applied optimistically and rolled back if the server says no.
+- **Live updates and presence** over Socket.IO: new reports, moves, reassignments and comments arrive without a reload, and the sidebar shows who's online.
+- **Dashboard**: open work, overdue, open critical, mean time to resolve, a 14-day reported-vs-resolved chart, severity mix and open work by site.
+- **Audit log** of every change, append-only at the database level.
+- **Search** by full text or by reference (`OBS-12`), filters, and cursor pagination.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    SPA["React SPA<br/>TanStack Query"]
+  end
+  SPA -- "HTTPS /api" --> NGX["nginx<br/>static + reverse proxy"]
+  SPA -- "WebSocket /socket.io" --> NGX
+  NGX --> API1["API replica 1<br/>NestJS"]
+  NGX --> API2["API replica 2<br/>NestJS"]
+  API1 & API2 -- "one transaction per request<br/>SET LOCAL app.org_id" --> PG[("Postgres 16<br/>row-level security")]
+  API1 & API2 <-- "Socket.IO adapter pub/sub<br/>presence, rate limits" --> R[("Redis")]
+  PROM["Prometheus"] -- "scrapes /metrics<br/>(DNS discovery)" --> API1 & API2
+  GRAF["Grafana"] --> PROM
+```
+
+```
+packages/shared   Roles, permission matrix, workflow state machine, zod schemas, API types
+apps/api          NestJS API, SQL migrations, seed, Jest unit + integration tests
+apps/web          React 19 + Vite + Tailwind, Vitest component tests, Playwright e2e
+deploy/           nginx, Prometheus and Grafana provisioning
+```
+
+The **shared package** is the contract. The API validates request bodies with the same zod schemas the forms use, and both sides import one permission matrix and one workflow definition. The UI uses them to decide what to show; the API uses them to decide what to allow.
+
+## Design decisions
+
+### Tenant isolation lives in Postgres, not only in `WHERE` clauses
+
+The most expensive bug a multi-tenant product can have is one customer seeing another's data. Filtering by `org_id` in every query works until one query forgets. Here every request runs in a transaction that starts with `set_config('app.org_id', $1, true)`, and [row-level security policies](apps/api/migrations/001_init.sql) compare each row with that setting. The observation list query has **no tenant filter at all**: the database applies it.
+
+A few details make this hold up:
+
+- The API connects as a **non-superuser role that doesn't own the tables**, so RLS always applies. The [migrator](apps/api/src/db/migrate.ts) creates that role and grants exactly what it needs.
+- `set_config(..., true)` is transaction-local, so a pooled connection can't carry one tenant's context into the next request.
+- **Composite foreign keys** (`(org_id, site_id) → sites(org_id, id)`) make it impossible to reference another org's site or assignee, even from buggy code.
+- Another org's record returns **404, not 403**, so ids can't be probed.
+- Accepting an invite has to look up a token before the org is known. Instead of loosening a policy, one narrow `SECURITY DEFINER` function returns a single row for an exact hash.
+
+The [tenancy tests](apps/api/test/tenancy.e2e-spec.ts) attack this through the API and through raw SQL as the app role.
+
+### Authorisation is role-based *and* relationship-based
+
+Roles (owner, admin, inspector, viewer) map to permissions in [one table](packages/shared/src/roles.ts). Some rules need more than a role: an inspector can edit what they reported or own, but not a colleague's item; anyone can resolve work assigned to them, but only a manager can close it. The [workflow](packages/shared/src/workflow.ts) expresses each transition as data (`resolved → closed: [manager]`), and the same function drives the API check, the buttons on the detail page and the drop targets on the board.
+
+The guard **re-reads the role from the database on every request** instead of trusting the JWT. A demotion or removal takes effect on the next request, not 15 minutes later when the token expires. It costs one primary-key lookup.
+
+### Sessions: short access tokens, rotating refresh tokens
+
+- Access tokens are 15-minute JWTs (HS256, issuer and audience checked, `alg` pinned) held **only in memory** in the browser, never in localStorage.
+- Refresh tokens are random, stored as an **HMAC hash**, and sent in an **httpOnly, SameSite=Lax cookie** scoped to `/api/auth`. The refresh endpoint also requires a custom header, which forces a CORS preflight that other sites can't pass.
+- Every refresh **rotates** the token. Presenting one that was already used means it was copied, so the **whole token family is revoked** and both the thief and the victim must sign in again.
+- The web client makes concurrent 401s share **one** refresh call; two parallel refreshes would trip the reuse detector. There's a [test for that](apps/web/src/lib/api.test.ts).
+- Passwords use **argon2id**. Unknown emails still run a hash verification, so response time doesn't reveal which accounts exist. Login is **rate-limited in Redis**, so the limit holds across replicas.
+
+### Optimistic concurrency instead of last-write-wins
+
+Each observation has a `version`. Edits must send `If-Match` (missing: `428`); a stale version gets `409` with the current record, and the edit form shows what changed and lets you decide. Workflow moves lock the row (`FOR UPDATE`) and validate the edge from the *current* status, so two people dragging the same card can't both win; the loser's card snaps back with an explanation.
+
+### Realtime that survives more than one server
+
+Socket.IO authenticates the handshake with the same JWT, then joins the socket to its organisation's room. The **Redis adapter** fans events out across replicas, and presence counts live in a Redis hash for the same reason. Events are emitted only **after the transaction commits**, so clients never see a change that was rolled back. Removing a member disconnects their sockets immediately. The client uses the WebSocket transport only, so the load balancer needs no sticky sessions.
+
+The client patches the React Query cache from event payloads where it can and invalidates aggregate views (dashboard counts) where it can't.
+
+### Observability built in
+
+`/metrics` exposes Prometheus metrics: HTTP latency histograms labelled by **route template** (`/api/observations/:id`, never the raw URL, which would create a time series per record), Postgres query latency, business counters (observations by severity, transitions, auth outcomes including refresh-token reuse) and live connections. `/healthz` and `/readyz` separate liveness from readiness. Logs are structured JSON with request ids and redacted auth headers. Grafana is provisioned with a [dashboard](deploy/grafana/dashboards/fieldwatch.json).
+
+### Smaller choices
+
+- **Keyset pagination** on `(created_at, id)`: stable while new rows arrive, and fast at any depth, unlike `OFFSET`.
+- **Per-org human references** (`OBS-42`) from a counter on the org row. The row lock serialises creates within one org, which is fine at this write volume and keeps numbers gap-free.
+- **Full-text search** with a generated `tsvector` column and a GIN index.
+- **Plain SQL** with `pg` rather than an ORM, because the RLS context, composite keys and locking are the point and should be visible.
+- **Audit entries are written in the same transaction** as the change, and the app role is granted `INSERT` and `SELECT` only on that table.
+
+## Tests
+
+| Suite | What it covers | Runs against |
+| --- | --- | --- |
+| `packages/shared` (Vitest, 18) | Permission matrix, role management, workflow edges, schemas | Pure functions |
+| `apps/api` unit (Jest, 21) | Auth guard, JWT validation, `If-Match` parsing, cursors | Mocks |
+| `apps/api` integration (Jest + Supertest, 34) | Auth and token rotation, tenant isolation (API and raw SQL), RBAC, demotion and removal, workflow, concurrency, invites, audit, metrics, Socket.IO rooms and presence | Real Postgres and Redis |
+| `apps/web` (Vitest + Testing Library, 12) | Single-flight refresh, conflict handling, workflow buttons per role, cards | happy-dom |
+| `apps/web/e2e` (Playwright, 7) | Sign-in, live board across two browsers, full workflow, viewer restrictions, org switching, team and audit pages | Full stack, seeded |
+
+GitHub Actions runs all of it on every push, with Postgres and Redis as service containers, and builds the Docker images.
+
+## Run it without Docker
+
+Needs Node 22, Postgres 16 and Redis 7.
+
+```bash
+npm install
+cp .env.example apps/api/.env            # adjust URLs if needed
+createdb fieldwatch
+set -a; . apps/api/.env; set +a
+npm run build -w @fieldwatch/shared
+npm run migrate                          # creates tables, policies and the app role
+npm run seed                             # demo data (wipes the database)
+npm run dev:api                          # http://localhost:3000
+npm run dev:web                          # http://localhost:5173, proxies /api and /socket.io
+```
+
+Tests:
+
+```bash
+npm test                                 # unit tests in every workspace
+createdb fieldwatch_test && npm run test:e2e:api
+npx playwright install chromium && npm run test:e2e:web
+```
+
+## API at a glance
+
+All routes are under `/api` and need `Authorization: Bearer <token>` unless marked public.
+
+| Method and path | Permission |
+| --- | --- |
+| `POST /auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/logout` | public |
+| `GET /auth/invites/:token`, `POST /auth/invites/accept` | public |
+| `GET /observations?status&severity&siteId&assigneeId&overdue&q&cursor&limit` | `observation:read` |
+| `POST /observations` | `observation:create` |
+| `GET /observations/:id` | `observation:read` |
+| `PATCH /observations/:id` (requires `If-Match`) | `observation:update` + ownership |
+| `POST /observations/:id/transitions` | `observation:update` + workflow rules |
+| `PUT /observations/:id/assignee` | `observation:assign` |
+| `GET, POST /observations/:id/comments` | `observation:read`, `comment:create` |
+| `GET /sites`, `POST /sites`, `PATCH /sites/:id` | read, `site:manage` |
+| `GET /members`, `PATCH /members/:userId`, `DELETE /members/:userId` | `member:read`, `member:manage` |
+| `GET, POST /invites`, `DELETE /invites/:id` | `member:manage` |
+| `GET /dashboard` | `observation:read` |
+| `GET /audit?cursor` | `audit:read` |
+| `GET /metrics`, `/healthz`, `/readyz` (no `/api` prefix) | public |
+
+## Honest limits
+
+This is a portfolio project, and some things a production system needs are deliberately out of scope:
+
+- **No email delivery.** Creating an invite returns the accept link for an admin to share. A real system would send it through a provider and never show the token.
+- **No photo uploads.** Field reports usually include photos; that would mean object storage, signed upload URLs and image processing.
+- **The board loads the 200 most recent items** for the current filters. A large organisation would need per-column pagination.
+- **Presence counts can go stale** if an API process crashes without running its disconnect handlers. Heartbeats with a TTL would fix that.
+- **Sockets aren't re-checked when an access token expires**; they stay connected until they reconnect. Removal does disconnect them.
+- **One region, one database.** RLS on a shared schema is the right model for many small tenants; very large tenants might need their own database.
+- **No password reset or MFA**, and no SSO. The session design leaves room for them.
+
+## Interview notes
+
+[docs/INTERVIEW.md](docs/INTERVIEW.md) walks through the design questions this project is good for: tenant isolation, authorisation, token theft, concurrency, realtime scaling and what I'd change at 100x scale.
+
+## License
+
+MIT

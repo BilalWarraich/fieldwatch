@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DB_NAME: fieldwatch_test
+  MIGRATION_DATABASE_URL: postgres://postgres@localhost:5432/fieldwatch_test
+  REDIS_URL: redis://localhost:6379/1
+
+jobs:
+  check:
+    name: Lint, typecheck, unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      # Throwaway per-run secrets, so none are committed. The disposable CI Postgres
+      # uses trust auth on localhost; the app role's password is random each run.
+      - name: Generate throwaway secrets for this run
+        run: |
+          echo "DATABASE_URL=postgres://fieldwatch_app:$(openssl rand -hex 16)@localhost:5432/$DB_NAME" >> "$GITHUB_ENV"
+          echo "JWT_ACCESS_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "JWT_REFRESH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - run: npm run build -w @fieldwatch/shared
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+
+  api-e2e:
+    name: API integration tests (Postgres + Redis)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: fieldwatch_test }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      # Throwaway per-run secrets, so none are committed. The disposable CI Postgres
+      # uses trust auth on localhost; the app role's password is random each run.
+      - name: Generate throwaway secrets for this run
+        run: |
+          echo "DATABASE_URL=postgres://fieldwatch_app:$(openssl rand -hex 16)@localhost:5432/$DB_NAME" >> "$GITHUB_ENV"
+          echo "JWT_ACCESS_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "JWT_REFRESH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - run: npm run build -w @fieldwatch/shared
+      - run: npm run test:e2e:api
+
+  web-e2e:
+    name: Browser tests (Playwright, full stack)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: fieldwatch_test }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
+    env:
+      WEB_ORIGIN: http://localhost:4173
+      LOG_LEVEL: warn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      # Throwaway per-run secrets, so none are committed. The disposable CI Postgres
+      # uses trust auth on localhost; the app role's password is random each run.
+      - name: Generate throwaway secrets for this run
+        run: |
+          echo "DATABASE_URL=postgres://fieldwatch_app:$(openssl rand -hex 16)@localhost:5432/$DB_NAME" >> "$GITHUB_ENV"
+          echo "JWT_ACCESS_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "JWT_REFRESH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - run: npm run build
+      - run: npm run migrate && npm run seed
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      - run: npm run test:e2e:web
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 7
+
+  docker:
+    name: Docker images build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/dev-secrets.sh
+      - run: docker compose build
