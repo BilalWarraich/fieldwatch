@@ -1,0 +1,33 @@
+{
+  "name": "fieldwatch",
+  "private": true,
+  "description": "Multi-tenant safety observation and corrective-action platform",
+  "workspaces": [
+    "packages/shared",
+    "apps/api",
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "npm run build -w @fieldwatch/shared && npm run build -w @fieldwatch/api && npm run build -w @fieldwatch/web",
+    "dev:api": "npm run dev -w @fieldwatch/api",
+    "dev:web": "npm run dev -w @fieldwatch/web",
+    "migrate": "npm run migrate -w @fieldwatch/api",
+    "seed": "npm run seed -w @fieldwatch/api",
+    "typecheck": "npm run typecheck --workspaces",
+    "lint": "eslint .",
+    "test": "npm run test --workspaces",
+    "test:e2e:api": "npm run test:e2e -w @fieldwatch/api",
+    "test:e2e:web": "npm run test:e2e -w @fieldwatch/web"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "eslint": "^9.39.0",
+    "eslint-plugin-react-hooks": "^7.0.0",
+    "globals": "^16.5.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.46.0"
+  }
+}

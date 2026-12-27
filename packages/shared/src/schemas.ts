@@ -1,0 +1,96 @@
+import { z } from 'zod';
+import { ROLES } from './roles';
+import { CATEGORIES, SEVERITIES, STATUSES } from './workflow';
+
+const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
+const password = z.string().min(10, 'Use at least 10 characters').max(200);
+const name = z.string().trim().min(1).max(120);
+const uuid = z.uuid();
+
+export const signupSchema = z.object({
+  name,
+  email,
+  password,
+  orgName: z.string().trim().min(2).max(120),
+});
+export type SignupInput = z.infer<typeof signupSchema>;
+
+export const loginSchema = z.object({
+  email,
+  password: z.string().min(1).max(200),
+  orgId: uuid.optional(),
+});
+export type LoginInput = z.infer<typeof loginSchema>;
+
+export const switchOrgSchema = z.object({ orgId: uuid });
+
+export const siteSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9-]{2,12}$/, '2-12 letters, digits or dashes'),
+});
+export type SiteInput = z.infer<typeof siteSchema>;
+
+export const createObservationSchema = z.object({
+  title: z.string().trim().min(3).max(160),
+  description: z.string().trim().max(5000).default(''),
+  category: z.enum(CATEGORIES),
+  severity: z.enum(SEVERITIES),
+  siteId: uuid,
+  assigneeId: uuid.nullable().optional(),
+  dueAt: z.iso.datetime({ offset: true }).nullable().optional(),
+});
+export type CreateObservationInput = z.infer<typeof createObservationSchema>;
+
+export const updateObservationSchema = z
+  .object({
+    title: z.string().trim().min(3).max(160),
+    description: z.string().trim().max(5000),
+    category: z.enum(CATEGORIES),
+    severity: z.enum(SEVERITIES),
+    siteId: uuid,
+    dueAt: z.iso.datetime({ offset: true }).nullable(),
+  })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, 'Nothing to update');
+export type UpdateObservationInput = z.infer<typeof updateObservationSchema>;
+
+export const transitionSchema = z.object({
+  to: z.enum(STATUSES),
+  note: z.string().trim().max(2000).optional(),
+});
+export type TransitionInput = z.infer<typeof transitionSchema>;
+
+export const assignSchema = z.object({ assigneeId: uuid.nullable() });
+
+export const commentSchema = z.object({ body: z.string().trim().min(1).max(4000) });
+
+export const listObservationsQuery = z.object({
+  status: z.enum(STATUSES).optional(),
+  severity: z.enum(SEVERITIES).optional(),
+  siteId: uuid.optional(),
+  assigneeId: z.union([uuid, z.literal('me'), z.literal('none')]).optional(),
+  overdue: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
+  q: z.string().trim().max(100).optional(),
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type ListObservationsQuery = z.infer<typeof listObservationsQuery>;
+
+export const inviteSchema = z.object({ email, role: z.enum(ROLES).exclude(['owner']) });
+export type InviteInput = z.infer<typeof inviteSchema>;
+
+export const acceptInviteSchema = z.object({
+  token: z.string().min(20).max(200),
+  name: name.optional(),
+  password,
+});
+export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>;
+
+export const changeRoleSchema = z.object({ role: z.enum(ROLES) });
