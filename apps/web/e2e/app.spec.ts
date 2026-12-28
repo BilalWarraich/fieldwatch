@@ -51,7 +51,7 @@ test('a new observation appears on a teammate’s board live, without a reload',
   const dialog = inspector.page.getByRole('dialog', { name: 'Report an observation' });
   await dialog.getByLabel('What did you see?').fill(title);
   await dialog.getByLabel('Details').fill('Pallets stacked against the push bar. Moved two; four remain.');
-  await dialog.getByLabel('Severity').selectOption('critical');
+  await dialog.getByRole('combobox', { name: 'Severity', exact: true }).selectOption('critical');
   await dialog.getByRole('button', { name: 'Report observation' }).click();
   await expect(dialog).toBeHidden();
 
