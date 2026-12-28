@@ -44,7 +44,9 @@ export function Layout() {
               </option>
             ))}
           </select>
-          <p className="mt-1 px-1 text-xs text-slate-500 capitalize">Your role: {session.org.role}</p>
+          <p className="mt-1 px-1 text-xs text-slate-500">
+            Your role: <span className="capitalize">{session.org.role}</span>
+          </p>
         </div>
 
         <nav className="mt-4 flex-1 space-y-0.5 px-3" aria-label="Main">

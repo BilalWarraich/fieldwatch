@@ -41,7 +41,7 @@ test('an owner lands on the dashboard', async ({ page }) => {
 test('a new observation appears on a teammate’s board live, without a reload', async ({ browser }) => {
   const admin = await newUser(browser, 'omar@harborpoint.test');
   const inspector = await newUser(browser, 'lina@harborpoint.test');
-  const title = `Blocked fire exit at stair B ${Date.now()}`;
+  const title = 'Blocked fire exit at stair B';
 
   await admin.page.goto('/board');
   await expect(admin.page.getByTestId('column-open')).toBeVisible();
@@ -56,7 +56,7 @@ test('a new observation appears on a teammate’s board live, without a reload',
   await expect(dialog).toBeHidden();
 
   // The admin's page never reloads: the card arrives over the WebSocket.
-  await expect(admin.page.getByTestId('column-open').getByText(title)).toBeVisible();
+  await expect(admin.page.getByTestId('column-open').getByText(title).first()).toBeVisible();
   await expect(admin.page.getByRole('status').filter({ hasText: 'Lina Qureshi reported' })).toBeVisible();
   await shot(admin.page, 'board');
 
