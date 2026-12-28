@@ -17,6 +17,7 @@ It's a full-stack TypeScript monorepo: a NestJS API on Postgres and Redis, a Rea
 ## Try it
 
 ```bash
+./scripts/dev-secrets.sh   # writes .env with random local secrets; nothing secret is committed
 docker compose up --build
 ```
 
@@ -140,7 +141,7 @@ Needs Node 22, Postgres 16 and Redis 7.
 
 ```bash
 npm install
-cp .env.example apps/api/.env            # adjust URLs if needed
+cp .env.example apps/api/.env            # fill in passwords and secrets (openssl rand -hex 32)
 createdb fieldwatch
 set -a; . apps/api/.env; set +a
 npm run build -w @fieldwatch/shared
@@ -154,7 +155,9 @@ Tests:
 
 ```bash
 npm test                                 # unit tests in every workspace
-createdb fieldwatch_test && npm run test:e2e:api
+createdb fieldwatch_test
+DATABASE_URL=postgres://fieldwatch_app:<any>@localhost:5432/fieldwatch_test \
+MIGRATION_DATABASE_URL=postgres://postgres:<pw>@localhost:5432/fieldwatch_test npm run test:e2e:api
 npx playwright install chromium && npm run test:e2e:web
 ```
 
