@@ -12,7 +12,7 @@ It's a full-stack TypeScript monorepo: a NestJS API on Postgres and Redis, a Rea
 | --- | --- |
 | ![Board](docs/screenshots/board.png) | ![Observation](docs/screenshots/observation.png) |
 
-> These screenshots are captured automatically from the seeded demo by the Playwright browser tests (the `Update screenshots` workflow).
+> These screenshots are captured automatically from the seeded demo by the Playwright browser tests (the `Update screenshots` workflow uploads them as an artifact).
 
 ## Try it
 
