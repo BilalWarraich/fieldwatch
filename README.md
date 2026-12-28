@@ -12,7 +12,7 @@ It's a full-stack TypeScript monorepo: a NestJS API on Postgres and Redis, a Rea
 | --- | --- |
 | ![Board](docs/screenshots/board.png) | ![Observation](docs/screenshots/observation.png) |
 
-> Screenshots are produced by the Playwright suite against the seeded demo (`Update screenshots` workflow), so they always show the real app.
+> These screenshots are captured automatically from the seeded demo by the Playwright browser tests (the `Update screenshots` workflow).
 
 ## Try it
 
@@ -183,7 +183,7 @@ All routes are under `/api` and need `Authorization: Bearer <token>` unless mark
 | `GET /audit?cursor` | `audit:read` |
 | `GET /metrics`, `/healthz`, `/readyz` (no `/api` prefix) | public |
 
-## Honest limits
+## Known limitations
 
 This is a portfolio project, and some things a production system needs are deliberately out of scope:
 
@@ -195,9 +195,9 @@ This is a portfolio project, and some things a production system needs are delib
 - **One region, one database.** RLS on a shared schema is the right model for many small tenants; very large tenants might need their own database.
 - **No password reset or MFA**, and no SSO. The session design leaves room for them.
 
-## Interview notes
+## Design notes
 
-[docs/INTERVIEW.md](docs/INTERVIEW.md) walks through the design questions this project is good for: tenant isolation, authorisation, token theft, concurrency, realtime scaling and what I'd change at 100x scale.
+[docs/DESIGN.md](docs/DESIGN.md) goes deeper on tenant isolation, authorisation, token theft, concurrency, realtime scaling and what I'd change at 100x scale.
 
 ## License
 
