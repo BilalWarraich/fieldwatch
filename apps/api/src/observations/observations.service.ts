@@ -25,6 +25,7 @@ import {
 } from '@fieldwatch/shared';
 import type { AuthContext } from '../auth/decorators';
 import { audit } from '../common/audit';
+import { csvRow } from '../common/csv';
 import { decodeCursor, encodeCursor } from '../common/cursor';
 import { DbService, type Tx } from '../db/db.service';
 import { observationsCreated, transitionsTotal } from '../metrics/metrics';
@@ -87,6 +88,22 @@ export function toObservation(r: ObservationRow): Observation {
   };
 }
 
+const CSV_COLUMNS: [string, (o: Observation) => unknown][] = [
+  ['Ref', (o) => o.ref],
+  ['Title', (o) => o.title],
+  ['Category', (o) => o.category],
+  ['Severity', (o) => o.severity],
+  ['Status', (o) => o.status],
+  ['Site', (o) => o.site.name],
+  ['Site code', (o) => o.site.code],
+  ['Reported by', (o) => o.reportedBy.name],
+  ['Assignee', (o) => o.assignee?.name ?? ''],
+  ['Due', (o) => o.dueAt],
+  ['Resolved', (o) => o.resolvedAt],
+  ['Created', (o) => o.createdAt],
+  ['Description', (o) => o.description],
+];
+
 const ref = (r: { reported_by: string; assignee_id: string | null; status: Status }) => ({
   reportedBy: r.reported_by,
   assigneeId: r.assignee_id,
@@ -102,38 +119,63 @@ export class ObservationsService {
 
   list(ctx: AuthContext, q: ListObservationsQuery): Promise<Page<Observation>> {
     return this.db.tenant(ctx, async (tx) => {
-      const where: string[] = [];
-      const params: unknown[] = [];
-      const p = (v: unknown) => {
-        params.push(v);
-        return `$${params.length}`;
-      };
-      if (q.status) where.push(`o.status = ${p(q.status)}`);
-      if (q.severity) where.push(`o.severity = ${p(q.severity)}`);
-      if (q.siteId) where.push(`o.site_id = ${p(q.siteId)}`);
-      if (q.assigneeId === 'none') where.push('o.assignee_id is null');
-      else if (q.assigneeId) where.push(`o.assignee_id = ${p(q.assigneeId === 'me' ? ctx.userId : q.assigneeId)}`);
-      if (q.overdue) where.push(`o.due_at < now() and o.status in ('open', 'in_progress')`);
-      if (q.q) {
-        const byRef = /^obs-?(\d+)$/i.exec(q.q);
-        if (byRef) where.push(`o.number = ${p(Number(byRef[1]))}`);
-        else where.push(`o.search @@ websearch_to_tsquery('simple', ${p(q.q)})`);
-      }
-      if (q.cursor) {
-        const c = decodeCursor(q.cursor);
-        where.push(`(o.created_at, o.id) < (${p(c.createdAt)}::timestamptz, ${p(c.id)}::uuid)`);
-      }
-      // Note: no "where org_id = ..." here. Row-level security scopes every query.
-      const sql = `${SELECT} ${where.length ? `where ${where.join(' and ')}` : ''}
-        order by o.created_at desc, o.id desc limit ${p(q.limit + 1)}`;
-      const rows = await tx.query<ObservationRow>(sql, params);
-      const page = rows.slice(0, q.limit);
-      const last = page.at(-1);
-      return {
-        items: page.map(toObservation),
-        nextCursor: rows.length > q.limit && last ? encodeCursor({ createdAt: last.created_at.toISOString(), id: last.id }) : null,
-      };
+      const { rows, nextCursor } = await this.page(tx, ctx, q);
+      return { items: rows.map(toObservation), nextCursor };
     });
+  }
+
+  /**
+   * Stream every observation matching the filters as CSV. Walks the keyset cursor in
+   * batches inside one transaction, so memory stays flat and the file is a consistent
+   * snapshot even while people keep reporting.
+   */
+  exportCsv(ctx: AuthContext, filters: ListObservationsQuery, write: (chunk: string) => void): Promise<number> {
+    return this.db.tenant(ctx, async (tx) => {
+      write(csvRow(CSV_COLUMNS.map(([header]) => header)));
+      let cursor: string | undefined;
+      let count = 0;
+      do {
+        const { rows, nextCursor } = await this.page(tx, ctx, { ...filters, cursor, limit: 500 });
+        if (rows.length) write(rows.map((r) => csvRow(CSV_COLUMNS.map(([, get]) => get(toObservation(r))))).join(''));
+        count += rows.length;
+        cursor = nextCursor ?? undefined;
+      } while (cursor);
+      return count;
+    });
+  }
+
+  private async page(tx: Tx, ctx: AuthContext, q: ListObservationsQuery): Promise<{ rows: ObservationRow[]; nextCursor: string | null }> {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    const p = (v: unknown) => {
+      params.push(v);
+      return `$${params.length}`;
+    };
+    if (q.status) where.push(`o.status = ${p(q.status)}`);
+    if (q.severity) where.push(`o.severity = ${p(q.severity)}`);
+    if (q.siteId) where.push(`o.site_id = ${p(q.siteId)}`);
+    if (q.assigneeId === 'none') where.push('o.assignee_id is null');
+    else if (q.assigneeId) where.push(`o.assignee_id = ${p(q.assigneeId === 'me' ? ctx.userId : q.assigneeId)}`);
+    if (q.overdue) where.push(`o.due_at < now() and o.status in ('open', 'in_progress')`);
+    if (q.q) {
+      const byRef = /^obs-?(\d+)$/i.exec(q.q);
+      if (byRef) where.push(`o.number = ${p(Number(byRef[1]))}`);
+      else where.push(`o.search @@ websearch_to_tsquery('simple', ${p(q.q)})`);
+    }
+    if (q.cursor) {
+      const c = decodeCursor(q.cursor);
+      where.push(`(o.created_at, o.id) < (${p(c.createdAt)}::timestamptz, ${p(c.id)}::uuid)`);
+    }
+    // Note: no "where org_id = ..." here. Row-level security scopes every query.
+    const sql = `${SELECT} ${where.length ? `where ${where.join(' and ')}` : ''}
+      order by o.created_at desc, o.id desc limit ${p(q.limit + 1)}`;
+    const rows = await tx.query<ObservationRow>(sql, params);
+    const page = rows.slice(0, q.limit);
+    const last = page.at(-1);
+    return {
+      rows: page,
+      nextCursor: rows.length > q.limit && last ? encodeCursor({ createdAt: last.created_at.toISOString(), id: last.id }) : null,
+    };
   }
 
   get(ctx: AuthContext, id: string): Promise<Observation> {

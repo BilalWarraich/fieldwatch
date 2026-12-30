@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   assignSchema,
   commentSchema,
@@ -25,6 +26,18 @@ export class ObservationsController {
   @RequirePermission('observation:read')
   list(@Auth() auth: AuthContext, @Query(new ZodPipe(listObservationsQuery)) q: ListObservationsQuery) {
     return this.observations.list(auth, q);
+  }
+
+  /** Declared before :id so "export.csv" isn't parsed as an id. */
+  @Get('export.csv')
+  @RequirePermission('observation:read')
+  async export(@Auth() auth: AuthContext, @Query(new ZodPipe(listObservationsQuery)) q: ListObservationsQuery, @Res() res: Response) {
+    const day = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="observations-${day}.csv"`);
+    res.setHeader('Cache-Control', 'no-store');
+    await this.observations.exportCsv(auth, q, (chunk) => res.write(chunk));
+    res.end();
   }
 
   @Post()
