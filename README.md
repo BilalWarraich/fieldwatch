@@ -44,6 +44,7 @@ Grafana is at <http://localhost:3001> (dashboard: *Fieldwatch API*), Prometheus 
 - **Dashboard**: open work, overdue, open critical, mean time to resolve, a 14-day reported-vs-resolved chart, severity mix and open work by site.
 - **Notifications** when someone assigns you work or mentions you (`@Lina Qureshi`) in a comment, delivered live to your tabs only, with an unread badge.
 - **CSV export** of the filtered list, streamed in batches from one consistent snapshot, with spreadsheet-formula injection defused.
+- **Password reset** by emailed single-use link that expires in an hour and signs the account out everywhere. Emails go through a transactional outbox table.
 - **Audit log** of every change, append-only at the database level.
 - **Search** by full text or by reference (`OBS-12`), filters, and cursor pagination.
 
@@ -131,9 +132,9 @@ The client patches the React Query cache from event payloads where it can and in
 | --- | --- | --- |
 | `packages/shared` (Vitest, 22) | Permission matrix, role management, workflow edges, schemas, @mention parsing | Pure functions |
 | `apps/api` unit (Jest, 25) | Auth guard, JWT validation, `If-Match` parsing, cursors, CSV escaping | Mocks |
-| `apps/api` integration (Jest + Supertest, 47) | Auth and token rotation, tenant isolation (API and raw SQL), RBAC, demotion and removal, workflow, concurrency, invites, audit, metrics, Socket.IO rooms and presence, notifications, CSV export | Real Postgres and Redis |
-| `apps/web` (Vitest + Testing Library, 17) | Single-flight refresh, conflict handling, downloads, workflow buttons per role, cards, notifications | happy-dom |
-| `apps/web/e2e` (Playwright, 9) | Sign-in, live board across two browsers, full workflow, viewer restrictions, org switching, team and audit pages, CSV download, live notifications | Full stack, seeded |
+| `apps/api` integration (Jest + Supertest, 55) | Auth and token rotation, tenant isolation (API and raw SQL), RBAC, demotion and removal, workflow, concurrency, invites, audit, metrics, Socket.IO rooms and presence, notifications, CSV export, password reset | Real Postgres and Redis |
+| `apps/web` (Vitest + Testing Library, 20) | Single-flight refresh, conflict handling, downloads, workflow buttons per role, cards, notifications, password reset form | happy-dom |
+| `apps/web/e2e` (Playwright, 10) | Sign-in, live board across two browsers, full workflow, viewer restrictions, org switching, team and audit pages, CSV download, live notifications, forgot password | Full stack, seeded |
 
 GitHub Actions runs all of it on every push, with Postgres and Redis as service containers, and builds the Docker images.
 
@@ -171,6 +172,7 @@ All routes are under `/api` and need `Authorization: Bearer <token>` unless mark
 | --- | --- |
 | `POST /auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/logout` | public |
 | `GET /auth/invites/:token`, `POST /auth/invites/accept` | public |
+| `POST /auth/password/forgot`, `POST /auth/password/reset` | public, rate-limited |
 | `GET /observations?status&severity&siteId&assigneeId&overdue&q&cursor&limit` | `observation:read` |
 | `GET /observations/export.csv` (same filters) | `observation:read` |
 | `POST /observations` | `observation:create` |
@@ -191,13 +193,13 @@ All routes are under `/api` and need `Authorization: Bearer <token>` unless mark
 
 This is a portfolio project, and some things a production system needs are deliberately out of scope:
 
-- **No email delivery.** Creating an invite returns the accept link for an admin to share. A real system would send it through a provider and never show the token.
+- **No email provider.** Password-reset emails are written to an outbox table (`npm run outbox -w @fieldwatch/api` prints them); a worker would deliver them through a provider. Invites still return the accept link for an admin to share.
 - **No photo uploads.** Field reports usually include photos; that would mean object storage, signed upload URLs and image processing.
 - **The board loads the 200 most recent items** for the current filters. A large organisation would need per-column pagination.
 - **Presence counts can go stale** if an API process crashes without running its disconnect handlers. Heartbeats with a TTL would fix that.
 - **Sockets aren't re-checked when an access token expires**; they stay connected until they reconnect. Removal does disconnect them.
 - **One region, one database.** RLS on a shared schema is the right model for many small tenants; very large tenants might need their own database.
-- **No password reset or MFA**, and no SSO. The session design leaves room for them.
+- **No MFA or SSO.** The session design leaves room for them.
 
 ## Design notes
 
