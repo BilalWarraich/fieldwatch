@@ -95,6 +95,10 @@ export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>;
 
 export const changeRoleSchema = z.object({ role: z.enum(ROLES) });
 
+export const forgotPasswordSchema = z.object({ email });
+export const resetPasswordSchema = z.object({ token: z.string().min(20).max(200), password });
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+
 /** Mark specific notifications read, or all of them when ids is omitted. */
 export const markReadSchema = z.object({ ids: z.array(uuid).max(200).optional() }).default({});
 export type MarkReadInput = z.infer<typeof markReadSchema>;

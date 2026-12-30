@@ -95,7 +95,7 @@ export async function seed(adminUrl: string, log = console.log): Promise<void> {
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
   try {
     await db.query('begin');
-    await db.query('truncate audit_log, comments, observations, sites, invites, memberships, orgs, refresh_tokens, users cascade');
+    await db.query('truncate audit_log, comments, observations, sites, invites, memberships, orgs, refresh_tokens, password_reset_tokens, outbox_emails, users cascade');
 
     const hash = await argon2.hash(DEMO_PASSWORD, { type: argon2.argon2id });
     const userIds = new Map<string, string>();

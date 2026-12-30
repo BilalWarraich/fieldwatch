@@ -29,7 +29,7 @@ export async function startApp(): Promise<{ app: INestApplication; url: string }
   await migrate(process.env.MIGRATION_DATABASE_URL!, process.env.DATABASE_URL!, () => undefined);
   const admin = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
   await admin.connect();
-  await admin.query('truncate audit_log, comments, observations, sites, invites, memberships, orgs, refresh_tokens, users cascade');
+  await admin.query('truncate audit_log, comments, observations, sites, invites, memberships, orgs, refresh_tokens, password_reset_tokens, outbox_emails, users cascade');
   await admin.end();
   const redis = new Redis(process.env.REDIS_URL!);
   await redis.flushdb();

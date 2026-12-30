@@ -1,5 +1,15 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
-import { acceptInviteSchema, loginSchema, signupSchema, type AcceptInviteInput, type LoginInput, type SignupInput } from '@fieldwatch/shared';
+import {
+  acceptInviteSchema,
+  forgotPasswordSchema,
+  loginSchema,
+  resetPasswordSchema,
+  signupSchema,
+  type AcceptInviteInput,
+  type LoginInput,
+  type ResetPasswordInput,
+  type SignupInput,
+} from '@fieldwatch/shared';
 import type { CookieOptions, Request, Response } from 'express';
 import { z } from 'zod';
 import { config } from '../config';
@@ -7,6 +17,7 @@ import { ZodPipe } from '../common/zod.pipe';
 import { RedisService } from '../redis/redis.service';
 import { AuthService, type IssuedSession } from './auth.service';
 import { Auth, Public, type AuthContext } from './decorators';
+import { PasswordResetService } from './password-reset.service';
 import { rateLimit } from './rate-limit';
 
 export const REFRESH_COOKIE = 'fw_refresh';
@@ -17,6 +28,7 @@ const refreshBody = z.object({ orgId: z.uuid().optional() }).default({});
 export class AuthController {
   constructor(
     private readonly auth: AuthService,
+    private readonly passwords: PasswordResetService,
     private readonly redis: RedisService,
   ) {}
 
@@ -79,6 +91,25 @@ export class AuthController {
   async acceptInvite(@Body(new ZodPipe(acceptInviteSchema)) body: AcceptInviteInput, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     await rateLimit(this.redis.client, `rl:invite:${req.ip}`, 20, 900);
     return this.send(res, await this.auth.acceptInvite(body));
+  }
+
+  /** Always 202, whether or not the email has an account. */
+  @Public()
+  @Post('password/forgot')
+  @HttpCode(202)
+  async forgotPassword(@Body(new ZodPipe(forgotPasswordSchema)) body: { email: string }, @Req() req: Request) {
+    await rateLimit(this.redis.client, `rl:forgot:${req.ip}:${body.email}`, 5, 3600);
+    await this.passwords.request(body.email);
+    return { message: 'If an account exists for that email, a reset link is on its way.' };
+  }
+
+  @Public()
+  @Post('password/reset')
+  @HttpCode(204)
+  async resetPassword(@Body(new ZodPipe(resetPasswordSchema)) body: ResetPasswordInput, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    await rateLimit(this.redis.client, `rl:reset:${req.ip}`, 20, 900);
+    await this.passwords.reset(body.token, body.password);
+    res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
   }
 
   private send(res: Response, issued: IssuedSession) {

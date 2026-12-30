@@ -13,7 +13,7 @@ export interface IssuedSession {
   refreshToken: string;
 }
 
-const ARGON_OPTS: argon2.Options = { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 };
+export const ARGON_OPTS: argon2.Options = { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 };
 
 @Injectable()
 export class AuthService {

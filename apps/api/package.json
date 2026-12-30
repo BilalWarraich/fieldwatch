@@ -10,6 +10,7 @@
     "start": "node dist/main.js",
     "migrate": "tsx src/db/migrate.ts",
     "seed": "tsx src/db/seed.ts",
+    "outbox": "tsx src/db/outbox.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "jest --selectProjects unit",
     "test:e2e": "jest --selectProjects e2e --runInBand"
