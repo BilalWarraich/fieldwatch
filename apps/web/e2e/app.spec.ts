@@ -123,3 +123,31 @@ test('the filtered list exports as CSV', async ({ page }) => {
   expect(lines.length).toBeGreaterThan(1);
   expect(lines.slice(1).every((l) => l.includes(',critical,'))).toBe(true);
 });
+
+test('an assignee is notified live and can jump to the item', async ({ browser }) => {
+  const admin = await newUser(browser, 'omar@harborpoint.test');
+  const inspector = await newUser(browser, 'lina@harborpoint.test');
+  await inspector.page.goto('/board');
+  await inspector.page.getByRole('button', { name: /^Notifications/ }).click();
+  const markAll = inspector.page.getByRole('button', { name: 'Mark all read' });
+  if (await markAll.isVisible()) await markAll.click();
+  await inspector.page.getByRole('button', { name: /^Notifications/ }).click();
+  await expect(inspector.page.getByTestId('unread-count')).toHaveCount(0);
+
+  await admin.page.goto('/board');
+  await admin.page.getByRole('button', { name: 'New observation' }).click();
+  const dialog = admin.page.getByRole('dialog', { name: 'Report an observation' });
+  await dialog.getByLabel('What did you see?').fill('Trip hazard at loading bay');
+  await dialog.getByRole('combobox', { name: 'Assign to' }).selectOption({ label: 'Lina Qureshi' });
+  await dialog.getByRole('button', { name: 'Report observation' }).click();
+  await expect(dialog).toBeHidden();
+
+  await expect(inspector.page.getByTestId('unread-count')).toHaveText('1');
+  await inspector.page.getByRole('button', { name: /^Notifications/ }).click();
+  await inspector.page.getByTestId('notification').filter({ hasText: 'Trip hazard at loading bay' }).click();
+  await expect(inspector.page.getByRole('heading', { name: 'Trip hazard at loading bay' })).toBeVisible();
+  await expect(inspector.page.getByTestId('unread-count')).toHaveCount(0);
+
+  await admin.context.close();
+  await inspector.context.close();
+});

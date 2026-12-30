@@ -61,6 +61,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           void qc.invalidateQueries({ queryKey: keys.observation(e.observationId) });
           if (!mine) toast({ title: `${e.actor.name} commented on ${e.ref}`, body: e.comment.body });
           break;
+        case 'notification.created':
+          // Only the recipient gets this event; the bell's count updates from the refetch.
+          void qc.invalidateQueries({ queryKey: keys.notifications() });
+          return;
       }
       void qc.invalidateQueries({ queryKey: keys.dashboard() });
       void qc.invalidateQueries({ queryKey: keys.sites() });

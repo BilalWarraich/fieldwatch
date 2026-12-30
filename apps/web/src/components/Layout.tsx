@@ -1,6 +1,7 @@
 import { ClipboardList, Gauge, History, KanbanSquare, LogOut, MapPin, ShieldCheck, Users } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth, useSession } from '../lib/auth';
+import { NotificationBell } from './NotificationBell';
 import { useLive } from '../lib/realtime';
 import { Avatar, cx } from './ui';
 
@@ -25,7 +26,8 @@ export function Layout() {
           <span className="flex size-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
             <ShieldCheck className="size-5" />
           </span>
-          <span className="text-base font-semibold tracking-tight">Fieldwatch</span>
+          <span className="flex-1 text-base font-semibold tracking-tight">Fieldwatch</span>
+          <NotificationBell />
         </div>
 
         <div className="px-3">

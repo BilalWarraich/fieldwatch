@@ -6,6 +6,7 @@ import type {
   DashboardSummary,
   Invite,
   Member,
+  NotificationInbox,
   Observation,
   Page,
   Role,
@@ -35,6 +36,7 @@ export const keys = {
   members: () => ['members'] as const,
   invites: () => ['invites'] as const,
   audit: () => ['audit'] as const,
+  notifications: () => ['notifications'] as const,
 };
 
 export function qs(f: ObservationFilters & { limit?: number; cursor?: string }): string {
@@ -185,6 +187,27 @@ export function useChangeRole() {
   return useMutation({
     mutationFn: ({ userId, role }: { userId: string; role: Role }) => api<Member>(`/members/${userId}`, { method: 'PATCH', body: { role } }),
     onSuccess: () => invalidate(keys.members(), keys.audit()),
+  });
+}
+
+export const useNotifications = () =>
+  useQuery({ queryKey: keys.notifications(), queryFn: () => api<NotificationInbox>('/notifications'), staleTime: 60_000 });
+
+/** Mark notifications read (all of them when no ids are given), updating the badge at once. */
+export function useMarkRead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[] | undefined) => api<void>('/notifications/read', { method: 'POST', body: ids ? { ids } : {} }),
+    onMutate: (ids) => {
+      const now = new Date().toISOString();
+      qc.setQueryData<NotificationInbox>(keys.notifications(), (inbox) => {
+        if (!inbox) return inbox;
+        const items = inbox.items.map((n) => (!n.readAt && (!ids || ids.includes(n.id)) ? { ...n, readAt: now } : n));
+        const cleared = inbox.items.filter((n) => !n.readAt).length - items.filter((n) => !n.readAt).length;
+        return { items, unread: ids ? Math.max(0, inbox.unread - cleared) : 0 };
+      });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.notifications() }),
   });
 }
 
