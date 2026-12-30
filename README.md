@@ -42,6 +42,8 @@ Grafana is at <http://localhost:3001> (dashboard: *Fieldwatch API*), Prometheus 
 - **Kanban board** with drag and drop. While you drag, only the columns you're allowed to drop into light up, and the move is applied optimistically and rolled back if the server says no.
 - **Live updates and presence** over Socket.IO: new reports, moves, reassignments and comments arrive without a reload, and the sidebar shows who's online.
 - **Dashboard**: open work, overdue, open critical, mean time to resolve, a 14-day reported-vs-resolved chart, severity mix and open work by site.
+- **Notifications** when someone assigns you work or mentions you (`@Lina Qureshi`) in a comment, delivered live to your tabs only, with an unread badge.
+- **CSV export** of the filtered list, streamed in batches from one consistent snapshot, with spreadsheet-formula injection defused.
 - **Audit log** of every change, append-only at the database level.
 - **Search** by full text or by reference (`OBS-12`), filters, and cursor pagination.
 
@@ -127,11 +129,11 @@ The client patches the React Query cache from event payloads where it can and in
 
 | Suite | What it covers | Runs against |
 | --- | --- | --- |
-| `packages/shared` (Vitest, 18) | Permission matrix, role management, workflow edges, schemas | Pure functions |
-| `apps/api` unit (Jest, 21) | Auth guard, JWT validation, `If-Match` parsing, cursors | Mocks |
-| `apps/api` integration (Jest + Supertest, 34) | Auth and token rotation, tenant isolation (API and raw SQL), RBAC, demotion and removal, workflow, concurrency, invites, audit, metrics, Socket.IO rooms and presence | Real Postgres and Redis |
-| `apps/web` (Vitest + Testing Library, 12) | Single-flight refresh, conflict handling, workflow buttons per role, cards | happy-dom |
-| `apps/web/e2e` (Playwright, 7) | Sign-in, live board across two browsers, full workflow, viewer restrictions, org switching, team and audit pages | Full stack, seeded |
+| `packages/shared` (Vitest, 22) | Permission matrix, role management, workflow edges, schemas, @mention parsing | Pure functions |
+| `apps/api` unit (Jest, 25) | Auth guard, JWT validation, `If-Match` parsing, cursors, CSV escaping | Mocks |
+| `apps/api` integration (Jest + Supertest, 47) | Auth and token rotation, tenant isolation (API and raw SQL), RBAC, demotion and removal, workflow, concurrency, invites, audit, metrics, Socket.IO rooms and presence, notifications, CSV export | Real Postgres and Redis |
+| `apps/web` (Vitest + Testing Library, 17) | Single-flight refresh, conflict handling, downloads, workflow buttons per role, cards, notifications | happy-dom |
+| `apps/web/e2e` (Playwright, 9) | Sign-in, live board across two browsers, full workflow, viewer restrictions, org switching, team and audit pages, CSV download, live notifications | Full stack, seeded |
 
 GitHub Actions runs all of it on every push, with Postgres and Redis as service containers, and builds the Docker images.
 
@@ -170,6 +172,7 @@ All routes are under `/api` and need `Authorization: Bearer <token>` unless mark
 | `POST /auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/logout` | public |
 | `GET /auth/invites/:token`, `POST /auth/invites/accept` | public |
 | `GET /observations?status&severity&siteId&assigneeId&overdue&q&cursor&limit` | `observation:read` |
+| `GET /observations/export.csv` (same filters) | `observation:read` |
 | `POST /observations` | `observation:create` |
 | `GET /observations/:id` | `observation:read` |
 | `PATCH /observations/:id` (requires `If-Match`) | `observation:update` + ownership |
@@ -180,6 +183,7 @@ All routes are under `/api` and need `Authorization: Bearer <token>` unless mark
 | `GET /members`, `PATCH /members/:userId`, `DELETE /members/:userId` | `member:read`, `member:manage` |
 | `GET, POST /invites`, `DELETE /invites/:id` | `member:manage` |
 | `GET /dashboard` | `observation:read` |
+| `GET /notifications`, `POST /notifications/read` | own notifications only |
 | `GET /audit?cursor` | `audit:read` |
 | `GET /metrics`, `/healthz`, `/readyz` (no `/api` prefix) | public |
 
