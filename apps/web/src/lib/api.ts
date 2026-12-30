@@ -95,6 +95,26 @@ export async function api<T>(path: string, opts: RequestOptions = {}, retried = 
   return body as T;
 }
 
+/**
+ * Download an authenticated file. A plain <a href> can't send the bearer token, so
+ * fetch it, then hand the blob to the browser with the server's file name.
+ */
+export async function download(path: string, retried = false): Promise<void> {
+  const res = await fetch(`/api${path}`, {
+    headers: accessToken ? { authorization: `Bearer ${accessToken}` } : {},
+    credentials: 'include',
+  });
+  if (res.status === 401 && !retried && (await refreshSession())) return download(path, true);
+  if (!res.ok) throw new ApiError(res.status, (await parse(res).catch(() => null)) as ApiError['body']);
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'download';
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const authApi = {
   login: (email: string, password: string) => api<Session>('/auth/login', { method: 'POST', body: { email, password } }),
   signup: (body: { name: string; email: string; password: string; orgName: string }) =>

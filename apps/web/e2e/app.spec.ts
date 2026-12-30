@@ -110,3 +110,16 @@ test('admins see the team and the audit trail', async ({ page }) => {
   await expect(page.getByText('observation.created').first()).toBeVisible();
   await shot(page, 'audit');
 });
+
+test('the filtered list exports as CSV', async ({ page }) => {
+  await signIn(page, 'omar@harborpoint.test');
+  await page.goto('/observations');
+  await page.getByLabel('Severity').selectOption('critical');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export CSV' }).click()]);
+  expect(file.suggestedFilename()).toMatch(/^observations-\d{4}-\d{2}-\d{2}\.csv$/);
+  const text = await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8'));
+  const lines = text.trim().split('\r\n');
+  expect(lines[0]).toContain('Ref,Title');
+  expect(lines.length).toBeGreaterThan(1);
+  expect(lines.slice(1).every((l) => l.includes(',critical,'))).toBe(true);
+});

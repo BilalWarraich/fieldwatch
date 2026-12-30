@@ -37,12 +37,15 @@ export const keys = {
   audit: () => ['audit'] as const,
 };
 
-function qs(f: ObservationFilters & { limit?: number; cursor?: string }): string {
+export function qs(f: ObservationFilters & { limit?: number; cursor?: string }): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '' && v !== false) p.set(k, String(v));
   const s = p.toString();
   return s ? `?${s}` : '';
 }
+
+/** The CSV export takes the same filters as the list, minus paging. */
+export const exportPath = (f: ObservationFilters) => `/observations/export.csv${qs(f)}`;
 
 /** The board loads one page of up to 200 recent items for the current filters. */
 export const useObservations = (f: ObservationFilters) =>

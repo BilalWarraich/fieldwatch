@@ -1,12 +1,13 @@
 import { canEditObservation, CATEGORY_LABEL, type Status } from '@fieldwatch/shared';
-import { ArrowLeft, Pencil, Plus } from 'lucide-react';
+import { ArrowLeft, Download, Pencil, Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { TransitionButtons } from '../components/ObservationCard';
 import { EditObservationModal, NewObservationModal } from '../components/ObservationForm';
 import { Avatar, Button, Card, DueLabel, Empty, ErrorNote, PageHeader, Select, SeverityBadge, Spinner, StatusBadge, Textarea, timeAgo } from '../components/ui';
+import { download } from '../lib/api';
 import { Can, useAuth, useSession } from '../lib/auth';
-import { useAddComment, useAssign, useComments, useMembers, useObservation, useObservationPages, useTransition } from '../lib/queries';
+import { exportPath, useAddComment, useAssign, useComments, useMembers, useObservation, useObservationPages, useTransition } from '../lib/queries';
 import { useToast } from '../lib/toast';
 import { FilterBar, useFilters } from './BoardPage';
 
@@ -14,7 +15,20 @@ export function ObservationsListPage() {
   const f = useFilters();
   const q = useObservationPages(f.filters);
   const [creating, setCreating] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const toast = useToast();
   const items = q.data?.pages.flatMap((p) => p.items) ?? [];
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      await download(exportPath(f.filters));
+    } catch (err) {
+      toast({ title: 'Export failed', body: (err as Error).message, tone: 'error' });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <>
@@ -22,11 +36,16 @@ export function ObservationsListPage() {
         title="All observations"
         subtitle="Every report in your organisation, newest first."
         actions={
-          <Can permission="observation:create">
-            <Button variant="primary" onClick={() => setCreating(true)}>
-              <Plus className="size-4" /> New observation
+          <>
+            <Button onClick={() => void exportCsv()} disabled={exporting} title="Download the filtered list as CSV">
+              <Download className="size-4" /> {exporting ? 'Exporting…' : 'Export CSV'}
             </Button>
-          </Can>
+            <Can permission="observation:create">
+              <Button variant="primary" onClick={() => setCreating(true)}>
+                <Plus className="size-4" /> New observation
+              </Button>
+            </Can>
+          </>
         }
       />
       <FilterBar f={f} showStatus />

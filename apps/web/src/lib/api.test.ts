@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, getAccessToken, setSession } from './api';
+import { api, ApiError, download, getAccessToken, setSession } from './api';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -53,5 +53,25 @@ describe('api client', () => {
     expect(err).toBeInstanceOf(ApiError);
     expect(err.status).toBe(409);
     expect(err.body?.current).toEqual({ version: 4 });
+  });
+});
+
+describe('download', () => {
+  it('fetches with the bearer token and saves under the server file name', async () => {
+    setSession(session('t'));
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('Ref,Title\r\n', { status: 200, headers: { 'content-disposition': 'attachment; filename="observations-2026-12-30.csv"' } }),
+    );
+    const createUrl = vi.fn(() => 'blob:x');
+    URL.createObjectURL = createUrl;
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+    await download('/observations/export.csv?severity=high');
+
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/observations/export.csv?severity=high');
+    expect((fetchMock.mock.calls[0]![1]!.headers as Record<string, string>).authorization).toBe('Bearer t');
+    expect(createUrl).toHaveBeenCalledOnce();
+    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('observations-2026-12-30.csv');
   });
 });
