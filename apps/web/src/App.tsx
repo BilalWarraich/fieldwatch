@@ -5,7 +5,7 @@ import { Spinner } from './components/ui';
 import { useAuth } from './lib/auth';
 import { RealtimeProvider } from './lib/realtime';
 import { AuditPage, SitesPage, TeamPage } from './pages/AdminPages';
-import { InvitePage, LoginPage, SignupPage } from './pages/AuthPages';
+import { ForgotPasswordPage, InvitePage, LoginPage, ResetPasswordPage, SignupPage } from './pages/AuthPages';
 import { BoardPage } from './pages/BoardPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ObservationDetailPage, ObservationsListPage } from './pages/ObservationPages';
@@ -35,6 +35,8 @@ export function App() {
       <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />
       <Route path="/signup" element={<PublicOnly><SignupPage /></PublicOnly>} />
       <Route path="/invite/:token" element={<InvitePage />} />
+      <Route path="/forgot-password" element={<PublicOnly><ForgotPasswordPage /></PublicOnly>} />
+      <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
       <Route element={<RequireAuth><Layout /></RequireAuth>}>
         <Route index element={<DashboardPage />} />
         <Route path="board" element={<BoardPage />} />

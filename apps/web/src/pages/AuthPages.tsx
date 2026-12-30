@@ -1,6 +1,6 @@
 import { ShieldCheck } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Button, ErrorNote, Field, Input, Spinner } from '../components/ui';
 import { ApiError, authApi } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -33,6 +33,7 @@ const DEMO = [
 export function LoginPage() {
   const { signIn } = useAuth();
   const navigate = useNavigate();
+  const passwordChanged = (useLocation().state as { passwordChanged?: boolean } | null)?.passwordChanged;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<unknown>(null);
@@ -69,6 +70,16 @@ export function LoginPage() {
         <Field label="Password">
           <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
+        <div className="-mt-2 text-right">
+          <Link to="/forgot-password" className="text-xs font-medium text-indigo-600 hover:text-indigo-500">
+            Forgot password?
+          </Link>
+        </div>
+        {passwordChanged && (
+          <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+            Your password was changed. Sign in with the new one.
+          </p>
+        )}
         <ErrorNote error={error} />
         <Button type="submit" variant="primary" className="w-full" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
@@ -206,6 +217,102 @@ export function InvitePage() {
         <ErrorNote error={error} />
         <Button type="submit" variant="primary" className="w-full">
           Join {preview.orgName}
+        </Button>
+      </form>
+    </AuthShell>
+  );
+}
+
+export function ForgotPasswordPage() {
+  const [email, setEmail] = useState('');
+  const [sent, setSent] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      setSent((await authApi.forgotPassword(email)).message);
+    } catch (err) {
+      setError(err);
+    }
+  };
+
+  return (
+    <AuthShell
+      title="Reset your password"
+      subtitle="We'll email you a link to choose a new one."
+      footer={
+        <Link to="/login" className="font-medium text-indigo-600">
+          Back to sign in
+        </Link>
+      }
+    >
+      {sent ? (
+        <div className="space-y-3 text-sm text-slate-600" role="status">
+          <p className="font-medium text-slate-900">Check your inbox.</p>
+          <p>{sent} The link works once and expires in an hour.</p>
+          <p className="text-xs text-slate-500">
+            Running locally? Email isn't sent; run <code className="rounded bg-slate-100 px-1">npm run outbox -w @fieldwatch/api</code> to see it.
+          </p>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="space-y-4">
+          <Field label="Email">
+            <Input type="email" autoComplete="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+          <ErrorNote error={error} />
+          <Button type="submit" variant="primary" className="w-full">
+            Send reset link
+          </Button>
+        </form>
+      )}
+    </AuthShell>
+  );
+}
+
+export function ResetPasswordPage() {
+  const { token = '' } = useParams();
+  const navigate = useNavigate();
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const mismatch = confirm.length > 0 && confirm !== password;
+  const errors = fieldErrors(error);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (password !== confirm) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await authApi.resetPassword(token, password);
+      navigate('/login', { replace: true, state: { passwordChanged: true } });
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AuthShell title="Choose a new password" subtitle="You'll be signed out on every device.">
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="New password" hint="At least 10 characters" error={errors.password}>
+          <Input type="password" autoComplete="new-password" required autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        <Field label="Repeat new password" error={mismatch ? "Passwords don't match" : undefined}>
+          <Input type="password" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+        </Field>
+        {!errors.password && <ErrorNote error={error} />}
+        {error instanceof ApiError && error.status === 400 && !errors.password && (
+          <Link to="/forgot-password" className="block text-sm font-medium text-indigo-600">
+            Request a new link
+          </Link>
+        )}
+        <Button type="submit" variant="primary" className="w-full" disabled={busy || mismatch}>
+          {busy ? 'Saving…' : 'Set new password'}
         </Button>
       </form>
     </AuthShell>

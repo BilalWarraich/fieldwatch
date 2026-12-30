@@ -124,4 +124,6 @@ export const authApi = {
     api<{ orgName: string; email: string; role: string; existingUser: boolean }>(`/auth/invites/${encodeURIComponent(token)}`),
   acceptInvite: (body: { token: string; name?: string; password: string }) =>
     api<Session>('/auth/invites/accept', { method: 'POST', body }),
+  forgotPassword: (email: string) => api<{ message: string }>('/auth/password/forgot', { method: 'POST', body: { email } }),
+  resetPassword: (token: string, password: string) => api<void>('/auth/password/reset', { method: 'POST', body: { token, password } }),
 };

@@ -151,3 +151,12 @@ test('an assignee is notified live and can jump to the item', async ({ browser }
   await admin.context.close();
   await inspector.context.close();
 });
+
+test('forgot password confirms without revealing whether the account exists', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByRole('link', { name: 'Forgot password?' }).click();
+  await page.getByLabel('Email').fill('nobody-here@harborpoint.test');
+  await page.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(page.getByText('Check your inbox.')).toBeVisible();
+  await expect(page.getByText(/If an account exists for that email/)).toBeVisible();
+});
