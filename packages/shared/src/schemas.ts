@@ -94,3 +94,28 @@ export const acceptInviteSchema = z.object({
 export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>;
 
 export const changeRoleSchema = z.object({ role: z.enum(ROLES) });
+
+/** Mark specific notifications read, or all of them when ids is omitted. */
+export const markReadSchema = z.object({ ids: z.array(uuid).max(200).optional() }).default({});
+export type MarkReadInput = z.infer<typeof markReadSchema>;
+
+/**
+ * Find @mentions of known members in a comment. Names can contain spaces, so match
+ * against the member list rather than guessing where a name ends. Longest names first,
+ * so "@Ana Maria" doesn't also count as "@Ana".
+ */
+export function findMentions<T extends { name: string }>(body: string, members: T[]): T[] {
+  const lower = body.toLowerCase();
+  const found: T[] = [];
+  let rest = lower;
+  for (const m of [...members].sort((a, b) => b.name.length - a.name.length)) {
+    const token = `@${m.name.toLowerCase()}`;
+    const at = rest.indexOf(token);
+    if (at === -1) continue;
+    const next = rest[at + token.length];
+    if (next !== undefined && /[\p{L}\p{N}]/u.test(next)) continue;
+    found.push(m);
+    rest = rest.slice(0, at) + ' '.repeat(token.length) + rest.slice(at + token.length);
+  }
+  return found;
+}

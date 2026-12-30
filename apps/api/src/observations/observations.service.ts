@@ -11,6 +11,7 @@ import {
   canEditObservation,
   canTransition,
   DEFAULT_DUE_DAYS,
+  findMentions,
   isValidEdge,
   observationRef,
   STATUS_LABEL,
@@ -29,6 +30,7 @@ import { csvRow } from '../common/csv';
 import { decodeCursor, encodeCursor } from '../common/cursor';
 import { DbService, type Tx } from '../db/db.service';
 import { observationsCreated, transitionsTotal } from '../metrics/metrics';
+import { NotificationsService } from '../notifications/notifications.module';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 interface ObservationRow {
@@ -115,6 +117,7 @@ export class ObservationsService {
   constructor(
     private readonly db: DbService,
     private readonly realtime: RealtimeGateway,
+    private readonly notifications: NotificationsService,
   ) {}
 
   list(ctx: AuthContext, q: ListObservationsQuery): Promise<Page<Observation>> {
@@ -200,6 +203,11 @@ export class ObservationsService {
       const obs = toObservation(await this.load(tx, row!.id));
       await audit(tx, ctx, 'observation.created', 'observation', obs.id, { ref: obs.ref, severity: obs.severity, title: obs.title });
       observationsCreated.inc({ severity: obs.severity });
+      if (obs.assignee) {
+        await this.notifications.notify(tx, ctx, [
+          { userId: obs.assignee.id, kind: 'assigned', observationId: obs.id, body: `${ctx.name} assigned you ${obs.ref}: ${obs.title}` },
+        ]);
+      }
       tx.afterCommit(() =>
         this.realtime.emit(ctx.orgId, { type: 'observation.created', observation: obs, actor: { id: ctx.userId, name: ctx.name } }),
       );
@@ -282,6 +290,12 @@ export class ObservationsService {
       if (assigneeId) await this.assertAssignable(tx, assigneeId);
       await tx.query('update observations set assignee_id = $2, version = version + 1, updated_at = now() where id = $1', [id, assigneeId]);
       const name = assigneeId ? (await tx.one<{ name: string }>('select name from users where id = $1', [assigneeId]))?.name : null;
+      if (assigneeId && assigneeId !== current.assignee_id) {
+        const ref = observationRef(current.number);
+        await this.notifications.notify(tx, ctx, [
+          { userId: assigneeId, kind: 'assigned', observationId: id, body: `${ctx.name} assigned you ${ref}: ${current.title}` },
+        ]);
+      }
       return this.finish(tx, ctx, id, 'observation.assigned', { from: current.assignee_id, to: assigneeId }, name ? `assigned to ${name}` : 'unassigned');
     });
   }
@@ -308,6 +322,21 @@ export class ObservationsService {
       );
       const comment: Comment = { id: row!.id, body, kind: 'comment', createdAt: row!.created_at.toISOString(), author: { id: ctx.userId, name: ctx.name } };
       await audit(tx, ctx, 'comment.created', 'observation', id, { ref: observationRef(obs.number) });
+      if (body.includes('@')) {
+        const members = await tx.query<{ id: string; name: string }>(
+          `select u.id, u.name from memberships m join users u on u.id = m.user_id where m.org_id = app_org_id()`,
+        );
+        await this.notifications.notify(
+          tx,
+          ctx,
+          findMentions(body, members).map((m) => ({
+            userId: m.id,
+            kind: 'mentioned' as const,
+            observationId: id,
+            body: `${ctx.name} mentioned you on ${observationRef(obs.number)}: ${body.length > 120 ? `${body.slice(0, 117)}...` : body}`,
+          })),
+        );
+      }
       tx.afterCommit(() =>
         this.realtime.emit(ctx.orgId, {
           type: 'comment.created',

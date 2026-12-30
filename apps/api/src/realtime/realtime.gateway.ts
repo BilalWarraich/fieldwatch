@@ -88,6 +88,11 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     this.server?.to(orgRoom(orgId)).emit(REALTIME_CHANNEL, event);
   }
 
+  /** Send an event to one member's open tabs only (notifications). */
+  emitToMember(orgId: string, userId: string, event: RealtimeEvent): void {
+    this.server?.to(memberRoom(orgId, userId)).emit(REALTIME_CHANNEL, event);
+  }
+
   /** Called when someone is removed from an org: close their live connections at once. */
   disconnectMember(orgId: string, userId: string): void {
     this.server?.in(memberRoom(orgId, userId)).disconnectSockets(true);

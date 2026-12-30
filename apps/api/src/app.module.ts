@@ -5,13 +5,14 @@ import { DbModule } from './db/db.module';
 import { HealthController } from './health/health.controller';
 import { MembersModule } from './members/members.controller';
 import { MetricsController } from './metrics/metrics.controller';
+import { NotificationsModule } from './notifications/notifications.module';
 import { ObservationsModule } from './observations/observations.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { RedisModule } from './redis/redis.module';
 import { SitesModule } from './sites/sites.controller';
 
 @Module({
-  imports: [DbModule, RedisModule, AuthModule, RealtimeModule, ObservationsModule, SitesModule, MembersModule, DashboardModule],
+  imports: [DbModule, RedisModule, AuthModule, RealtimeModule, NotificationsModule, ObservationsModule, SitesModule, MembersModule, DashboardModule],
   controllers: [HealthController, MetricsController],
 })
 export class AppModule {}

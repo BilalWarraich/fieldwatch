@@ -111,11 +111,30 @@ export interface DashboardSummary {
   bySite: { siteId: string; name: string; code: string; open: number }[];
 }
 
-/** Realtime events pushed to everyone in an organisation's room. */
+export interface Notification {
+  id: string;
+  kind: 'assigned' | 'mentioned';
+  body: string;
+  observationId: string;
+  actor: PersonRef | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationInbox {
+  items: Notification[];
+  unread: number;
+}
+
+/**
+ * Realtime events. Most go to everyone in an organisation's room; notification.created
+ * goes only to the member it is for.
+ */
 export type RealtimeEvent =
   | { type: 'observation.created'; observation: Observation; actor: PersonRef }
   | { type: 'observation.updated'; observation: Observation; actor: PersonRef; change: string }
   | { type: 'comment.created'; observationId: string; ref: string; comment: Comment; actor: PersonRef }
+  | { type: 'notification.created'; notification: Notification }
   | { type: 'presence'; online: PersonRef[] };
 
 export const REALTIME_CHANNEL = 'fw:event';

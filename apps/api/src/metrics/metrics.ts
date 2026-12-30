@@ -43,6 +43,13 @@ export const authEvents = new Counter({
   registers: [registry],
 });
 
+export const notificationsCreated = new Counter({
+  name: 'fieldwatch_notifications_created_total',
+  help: 'In-app notifications created, by kind',
+  labelNames: ['kind'] as const,
+  registers: [registry],
+});
+
 export const wsConnections = new Gauge({
   name: 'fieldwatch_ws_connections',
   help: 'Open realtime connections on this instance',
