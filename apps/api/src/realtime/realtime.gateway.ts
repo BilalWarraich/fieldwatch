@@ -12,6 +12,8 @@ import { PresenceStore } from './presence';
 interface SocketData {
   orgId: string;
   user: PersonRef;
+  /** When the access token used for the handshake expires (epoch ms). */
+  expiresAt: number;
 }
 
 export const orgRoom = (orgId: string) => `org:${orgId}`;
@@ -35,6 +37,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   private readonly log = new Logger(RealtimeGateway.name);
   private readonly presence: PresenceStore;
   private heartbeat?: NodeJS.Timeout;
+  private readonly expiryTimers = new Map<string, NodeJS.Timeout>();
   @WebSocketServer() server!: Server;
 
   constructor(
@@ -47,6 +50,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
 
   onModuleDestroy(): void {
     if (this.heartbeat) clearInterval(this.heartbeat);
+    for (const timer of this.expiryTimers.values()) clearTimeout(timer);
   }
 
   afterInit(server: Server): void {
@@ -58,7 +62,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
       try {
         const token = (socket.handshake.auth as { token?: string } | undefined)?.token;
         if (!token) return next(new Error('unauthorised'));
-        const claims = this.tokens.verifyAccess(token);
+        const claims = this.tokens.verifyAccessWithExpiry(token);
         const member = await this.db.tenant({ orgId: claims.org, userId: claims.sub }, (tx) =>
           tx.one<{ name: string }>(
             'select u.name from memberships m join users u on u.id = m.user_id where m.org_id = $1 and m.user_id = $2',
@@ -66,7 +70,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
           ),
         );
         if (!member) return next(new Error('unauthorised'));
-        (socket.data as SocketData) = { orgId: claims.org, user: { id: claims.sub, name: member.name } };
+        (socket.data as SocketData) = { orgId: claims.org, user: { id: claims.sub, name: member.name }, expiresAt: claims.expiresAt };
         next();
       } catch {
         next(new Error('unauthorised'));
@@ -78,6 +82,18 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     const data = socket.data as SocketData | undefined;
     if (!data?.orgId) return;
     wsConnections.inc();
+    // A socket is only as good as the token that opened it. When that token expires, tell
+    // the client and close the connection; the client refreshes and reconnects, which
+    // re-checks membership. Without this, a socket could outlive a revoked session.
+    const timer = setTimeout(
+      () => {
+        socket.emit(REALTIME_CHANNEL, { type: 'session.expired' } satisfies RealtimeEvent);
+        socket.disconnect(true);
+      },
+      Math.max(0, data.expiresAt - Date.now()),
+    );
+    timer.unref();
+    this.expiryTimers.set(socket.id, timer);
     await socket.join([orgRoom(data.orgId), memberRoom(data.orgId, data.user.id)]);
     await this.presence.touch(data.orgId, socket.id, data.user);
     await this.broadcastPresence(data.orgId);
@@ -87,6 +103,8 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     const data = socket.data as SocketData | undefined;
     if (!data?.orgId) return;
     wsConnections.dec();
+    clearTimeout(this.expiryTimers.get(socket.id));
+    this.expiryTimers.delete(socket.id);
     try {
       await this.presence.remove(data.orgId, socket.id, data.user);
       await this.broadcastPresence(data.orgId);

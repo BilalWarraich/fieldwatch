@@ -2,7 +2,7 @@ import { REALTIME_CHANNEL, type Observation, type PersonRef, type RealtimeEvent 
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { io } from 'socket.io-client';
-import { getAccessToken } from './api';
+import { getAccessToken, refreshSession } from './api';
 import { useSession } from './auth';
 import { keys } from './queries';
 import { useToast } from './toast';
@@ -40,10 +40,24 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
 
     socket.on('connect', () => setLive((l) => ({ ...l, connected: true })));
-    socket.on('disconnect', () => setLive((l) => ({ ...l, connected: false })));
+    socket.on('disconnect', (reason) => {
+      setLive((l) => ({ ...l, connected: false }));
+      // The server closes the socket when its access token expires (or the member was
+      // removed). Refresh the session, then reconnect with the new token; if the refresh
+      // or the membership check fails, we simply stay disconnected.
+      if (reason === 'io server disconnect') {
+        void refreshSession()
+          .then((s) => {
+            if (s) socket.connect();
+          })
+          .catch(() => undefined);
+      }
+    });
     socket.on(REALTIME_CHANNEL, (e: RealtimeEvent) => {
       const mine = 'actor' in e && e.actor.id === session.user.id;
       switch (e.type) {
+        case 'session.expired':
+          return;
         case 'presence':
           setLive((l) => ({ ...l, online: e.online }));
           return;

@@ -135,6 +135,7 @@ export type RealtimeEvent =
   | { type: 'observation.updated'; observation: Observation; actor: PersonRef; change: string }
   | { type: 'comment.created'; observationId: string; ref: string; comment: Comment; actor: PersonRef }
   | { type: 'notification.created'; notification: Notification }
+  | { type: 'session.expired' }
   | { type: 'presence'; online: PersonRef[] };
 
 export const REALTIME_CHANNEL = 'fw:event';
