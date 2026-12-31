@@ -31,16 +31,27 @@ export class TokensService {
   }
 
   verifyAccess(token: string): AccessClaims {
+    const { sub, org } = this.verifyAccessWithExpiry(token);
+    return { sub, org };
+  }
+
+  /** Same checks, plus when the token expires (epoch ms). The realtime gateway uses it. */
+  verifyAccessWithExpiry(token: string): AccessClaims & { expiresAt: number } {
     try {
       const payload = jwt.verify(token, config().JWT_ACCESS_SECRET, {
         algorithms: ['HS256'],
         issuer: 'fieldwatch',
         audience: 'fieldwatch-web',
       });
-      if (typeof payload === 'string' || typeof payload.sub !== 'string' || typeof payload.org !== 'string') {
+      if (
+        typeof payload === 'string' ||
+        typeof payload.sub !== 'string' ||
+        typeof payload.org !== 'string' ||
+        typeof payload.exp !== 'number'
+      ) {
         throw new Error('malformed claims');
       }
-      return { sub: payload.sub, org: payload.org };
+      return { sub: payload.sub, org: payload.org, expiresAt: payload.exp * 1000 };
     } catch {
       throw new UnauthorizedException('Invalid or expired access token');
     }

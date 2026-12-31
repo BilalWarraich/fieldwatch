@@ -11,6 +11,7 @@ const schema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(14),
   WEB_ORIGIN: z.string().default('http://localhost:5173'),
   LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(10),
+  PRESENCE_TTL_SECONDS: z.coerce.number().int().min(2).default(60),
   LOG_LEVEL: z.string().default('info'),
 });
 

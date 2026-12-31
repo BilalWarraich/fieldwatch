@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, type OnModuleDestroy } from '@nestjs/common';
 import { OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { REALTIME_CHANNEL, type PersonRef, type RealtimeEvent } from '@fieldwatch/shared';
 import type { Server, Socket } from 'socket.io';
@@ -7,6 +7,7 @@ import { config } from '../config';
 import { DbService } from '../db/db.service';
 import { wsConnections } from '../metrics/metrics';
 import { RedisService } from '../redis/redis.service';
+import { PresenceStore } from './presence';
 
 interface SocketData {
   orgId: string;
@@ -17,8 +18,10 @@ export const orgRoom = (orgId: string) => `org:${orgId}`;
 export const memberRoom = (orgId: string, userId: string) => `member:${orgId}:${userId}`;
 
 /**
- * One Socket.IO room per organisation. The Redis adapter (see main.ts) fans events out
- * across API replicas; presence counts live in a Redis hash for the same reason.
+ * One Socket.IO room per organisation. The Redis adapter (see app.ts) fans events out
+ * across API replicas, and presence lives in Redis for the same reason. Each replica
+ * renews its own sockets' presence on a heartbeat, so a replica that crashes stops
+ * showing its users as online once their entries expire.
  */
 @WebSocketGateway({
   cors: {
@@ -28,17 +31,29 @@ export const memberRoom = (orgId: string, userId: string) => `member:${orgId}:${
     credentials: true,
   },
 })
-export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
+export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy {
   private readonly log = new Logger(RealtimeGateway.name);
+  private readonly presence: PresenceStore;
+  private heartbeat?: NodeJS.Timeout;
   @WebSocketServer() server!: Server;
 
   constructor(
     private readonly tokens: TokensService,
     private readonly db: DbService,
     private readonly redis: RedisService,
-  ) {}
+  ) {
+    this.presence = new PresenceStore(redis.client, config().PRESENCE_TTL_SECONDS * 1000);
+  }
+
+  onModuleDestroy(): void {
+    if (this.heartbeat) clearInterval(this.heartbeat);
+  }
 
   afterInit(server: Server): void {
+    const every = Math.max(1000, (config().PRESENCE_TTL_SECONDS * 1000) / 3);
+    this.heartbeat = setInterval(() => void this.renewPresence().catch((err) => this.log.warn(`presence heartbeat failed: ${(err as Error).message}`)), every);
+    this.heartbeat.unref();
+
     server.use(async (socket, next) => {
       try {
         const token = (socket.handshake.auth as { token?: string } | undefined)?.token;
@@ -64,7 +79,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     if (!data?.orgId) return;
     wsConnections.inc();
     await socket.join([orgRoom(data.orgId), memberRoom(data.orgId, data.user.id)]);
-    await this.redis.client.hincrby(`presence:${data.orgId}`, `${data.user.id}|${data.user.name}`, 1);
+    await this.presence.touch(data.orgId, socket.id, data.user);
     await this.broadcastPresence(data.orgId);
   }
 
@@ -72,11 +87,8 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     const data = socket.data as SocketData | undefined;
     if (!data?.orgId) return;
     wsConnections.dec();
-    const key = `presence:${data.orgId}`;
-    const field = `${data.user.id}|${data.user.name}`;
     try {
-      const left = await this.redis.client.hincrby(key, field, -1);
-      if (left <= 0) await this.redis.client.hdel(key, field);
+      await this.presence.remove(data.orgId, socket.id, data.user);
       await this.broadcastPresence(data.orgId);
     } catch (err) {
       // Expected during shutdown, when Redis may close before the last sockets do.
@@ -98,14 +110,21 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     this.server?.in(memberRoom(orgId, userId)).disconnectSockets(true);
   }
 
+  /** Renew this replica's sockets, and clear out connections whose server stopped renewing them. */
+  private async renewPresence(): Promise<void> {
+    const orgs = new Set<string>();
+    for (const socket of this.server?.sockets.sockets.values() ?? []) {
+      const data = socket.data as SocketData | undefined;
+      if (!data?.orgId) continue;
+      orgs.add(data.orgId);
+      await this.presence.touch(data.orgId, socket.id, data.user);
+    }
+    for (const orgId of orgs) {
+      if ((await this.presence.sweep(orgId)) > 0) await this.broadcastPresence(orgId);
+    }
+  }
+
   private async broadcastPresence(orgId: string): Promise<void> {
-    const raw = await this.redis.client.hgetall(`presence:${orgId}`);
-    const online = Object.entries(raw)
-      .filter(([, count]) => Number(count) > 0)
-      .map(([field]) => {
-        const [id, ...name] = field.split('|');
-        return { id: id!, name: name.join('|') };
-      });
-    this.emit(orgId, { type: 'presence', online });
+    this.emit(orgId, { type: 'presence', online: await this.presence.online(orgId) });
   }
 }
