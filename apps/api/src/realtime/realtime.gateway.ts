@@ -38,6 +38,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   private readonly presence: PresenceStore;
   private heartbeat?: NodeJS.Timeout;
   private readonly expiryTimers = new Map<string, NodeJS.Timeout>();
+  private closing = false;
   @WebSocketServer() server!: Server;
 
   constructor(
@@ -48,7 +49,13 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     this.presence = new PresenceStore(redis.client, config().PRESENCE_TTL_SECONDS * 1000);
   }
 
+  /**
+   * Runs before Nest closes the WebSocket server. From here on we skip presence updates
+   * for disconnecting sockets: Redis may already be closing, and their entries expire on
+   * their own within the TTL, exactly as they would after a crash.
+   */
   onModuleDestroy(): void {
+    this.closing = true;
     if (this.heartbeat) clearInterval(this.heartbeat);
     for (const timer of this.expiryTimers.values()) clearTimeout(timer);
   }
@@ -105,6 +112,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     wsConnections.dec();
     clearTimeout(this.expiryTimers.get(socket.id));
     this.expiryTimers.delete(socket.id);
+    if (this.closing) return;
     try {
       await this.presence.remove(data.orgId, socket.id, data.user);
       await this.broadcastPresence(data.orgId);
