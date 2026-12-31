@@ -31,9 +31,11 @@ Edits carry `If-Match: "<version>"`, and the update is `... WHERE id = $1 AND ve
 
 ## Realtime across replicas
 
-Socket.IO uses the Redis adapter: an emit on one replica is published to Redis and delivered by every replica to its sockets in the organisation's room. Compose runs two replicas behind nginx to exercise this. Events are emitted in an `afterCommit` hook, so a rolled-back transaction never produces an event. Presence is a Redis hash of connection counts per user.
+Socket.IO uses the Redis adapter: an emit on one replica is published to Redis and delivered by every replica to its sockets in the organisation's room. Compose runs two replicas behind nginx to exercise this. Events are emitted in an `afterCommit` hook, so a rolled-back transaction never produces an event.
 
-Known gaps: presence can go stale if a process dies without running its disconnect handlers (heartbeats with a TTL would fix it), and sockets aren't re-authenticated when the access token expires (a server-side expiry timer would fix it).
+Presence is a sorted set per organisation (`online:<org>`), one member per socket, scored with the time it expires. Each replica renews its own sockets every third of the TTL and sweeps expired entries, broadcasting when anything drops off. A replica that dies stops renewing, so its users disappear within the TTL. During a graceful shutdown the gateway skips presence writes for the same reason: the entries expire on their own (`apps/api/src/realtime/presence.ts`).
+
+A socket is only as good as the token that opened it. The gateway reads the token's expiry at the handshake and closes the socket when it passes, after sending `session.expired`. The client refreshes its session and reconnects, and the handshake re-checks membership, so a revoked session can't keep a live connection.
 
 ## Observability
 

@@ -110,7 +110,9 @@ Each observation has a `version`. Edits must send `If-Match` (missing: `428`); a
 
 ### Realtime that survives more than one server
 
-Socket.IO authenticates the handshake with the same JWT, then joins the socket to its organisation's room. The **Redis adapter** fans events out across replicas, and presence counts live in a Redis hash for the same reason. Events are emitted only **after the transaction commits**, so clients never see a change that was rolled back. Removing a member disconnects their sockets immediately. The client uses the WebSocket transport only, so the load balancer needs no sticky sessions.
+Socket.IO authenticates the handshake with the same JWT, then joins the socket to its organisation's room. The **Redis adapter** fans events out across replicas, and presence counts live in a Redis hash for the same reason. Events are emitted only **after the transaction commits**, so clients never see a change that was rolled back. Removing a member disconnects their sockets immediately, and every socket is closed when the access token that opened it expires; the client refreshes its session and reconnects, which re-checks membership.
+
+Presence is a sorted set per organisation scored by expiry time. Each replica renews its own sockets on a heartbeat, so if a replica crashes, its users drop off the "online" list within the TTL instead of appearing online forever. The client uses the WebSocket transport only, so the load balancer needs no sticky sessions.
 
 The client patches the React Query cache from event payloads where it can and invalidates aggregate views (dashboard counts) where it can't.
 
@@ -131,8 +133,8 @@ The client patches the React Query cache from event payloads where it can and in
 | Suite | What it covers | Runs against |
 | --- | --- | --- |
 | `packages/shared` (Vitest, 22) | Permission matrix, role management, workflow edges, schemas, @mention parsing | Pure functions |
-| `apps/api` unit (Jest, 25) | Auth guard, JWT validation, `If-Match` parsing, cursors, CSV escaping | Mocks |
-| `apps/api` integration (Jest + Supertest, 55) | Auth and token rotation, tenant isolation (API and raw SQL), RBAC, demotion and removal, workflow, concurrency, invites, audit, metrics, Socket.IO rooms and presence, notifications, CSV export, password reset | Real Postgres and Redis |
+| `apps/api` unit (Jest, 26) | Auth guard, JWT validation, `If-Match` parsing, cursors, CSV escaping | Mocks |
+| `apps/api` integration (Jest + Supertest, 60) | Auth and token rotation, tenant isolation (API and raw SQL), RBAC, demotion and removal, workflow, concurrency, invites, audit, metrics, Socket.IO rooms and presence, notifications, CSV export, password reset, socket expiry, presence after a crash | Real Postgres and Redis |
 | `apps/web` (Vitest + Testing Library, 20) | Single-flight refresh, conflict handling, downloads, workflow buttons per role, cards, notifications, password reset form | happy-dom |
 | `apps/web/e2e` (Playwright, 10) | Sign-in, live board across two browsers, full workflow, viewer restrictions, org switching, team and audit pages, CSV download, live notifications, forgot password | Full stack, seeded |
 
@@ -196,8 +198,6 @@ This is a portfolio project, and some things a production system needs are delib
 - **No email provider.** Password-reset emails are written to an outbox table (`npm run outbox -w @fieldwatch/api` prints them); a worker would deliver them through a provider. Invites still return the accept link for an admin to share.
 - **No photo uploads.** Field reports usually include photos; that would mean object storage, signed upload URLs and image processing.
 - **The board loads the 200 most recent items** for the current filters. A large organisation would need per-column pagination.
-- **Presence counts can go stale** if an API process crashes without running its disconnect handlers. Heartbeats with a TTL would fix that.
-- **Sockets aren't re-checked when an access token expires**; they stay connected until they reconnect. Removal does disconnect them.
 - **One region, one database.** RLS on a shared schema is the right model for many small tenants; very large tenants might need their own database.
 - **No MFA or SSO.** The session design leaves room for them.
 
