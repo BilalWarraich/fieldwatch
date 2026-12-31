@@ -37,6 +37,13 @@ describe('TokensService (access tokens)', () => {
     expect(() => tokens.verifyAccess(otherAud)).toThrow(UnauthorizedException);
   });
 
+  it('reports when an access token expires', () => {
+    const { token } = tokens.signAccess({ sub: 'u1', org: 'o1' });
+    const { expiresAt } = tokens.verifyAccessWithExpiry(token);
+    expect(expiresAt - Date.now()).toBeGreaterThan(890_000);
+    expect(expiresAt - Date.now()).toBeLessThanOrEqual(900_000);
+  });
+
   it('hashes refresh tokens with a keyed HMAC', () => {
     expect(tokens.hash('abc')).toMatch(/^[0-9a-f]{64}$/);
     expect(tokens.hash('abc')).not.toBe(tokens.hash('abd'));

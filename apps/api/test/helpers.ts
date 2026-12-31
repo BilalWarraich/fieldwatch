@@ -17,6 +17,8 @@ process.env.REDIS_URL ??= 'redis://localhost:6379/1';
 process.env.JWT_ACCESS_SECRET ??= randomBytes(32).toString('hex');
 process.env.JWT_REFRESH_SECRET ??= randomBytes(32).toString('hex');
 process.env.LOGIN_RATE_LIMIT = '5';
+// Short presence TTL so the expiry tests run in seconds (heartbeat every second).
+process.env.PRESENCE_TTL_SECONDS = '3';
 process.env.WEB_ORIGIN = 'http://localhost:5173';
 
 // Imported after the environment is set, because config() reads it once.
