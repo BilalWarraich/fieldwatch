@@ -1,4 +1,11 @@
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  CreateBucketCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadBucketCommand,
+  HeadObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -38,7 +45,7 @@ export interface S3Options {
   secretAccessKey: string;
 }
 
-/** S3 or anything that speaks it (MinIO in Docker Compose, R2, ...). */
+/** S3 or anything that speaks it (SeaweedFS in Docker Compose, MinIO, R2, ...). */
 export class S3Storage implements ObjectStorage {
   private readonly internal: S3Client;
   private readonly signer: S3Client;
@@ -94,6 +101,23 @@ export class S3Storage implements ObjectStorage {
 
   async delete(key: string): Promise<void> {
     await this.internal.send(new DeleteObjectCommand({ Bucket: this.opts.bucket, Key: key }));
+  }
+
+  /** Creates the bucket on first start so a fresh `docker compose up` works with no manual step. */
+  async ensureBucket(): Promise<void> {
+    try {
+      await this.internal.send(new HeadBucketCommand({ Bucket: this.opts.bucket }));
+      return;
+    } catch (err) {
+      if ((err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 404) throw err;
+    }
+    try {
+      await this.internal.send(new CreateBucketCommand({ Bucket: this.opts.bucket }));
+    } catch (err) {
+      // Another replica may have created it between our HEAD and CREATE.
+      const name = (err as { name?: string }).name;
+      if (name !== 'BucketAlreadyOwnedByYou' && name !== 'BucketAlreadyExists') throw err;
+    }
   }
 }
 

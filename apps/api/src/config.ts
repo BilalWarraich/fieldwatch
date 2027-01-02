@@ -13,7 +13,7 @@ const schema = z.object({
   LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(10),
   PRESENCE_TTL_SECONDS: z.coerce.number().int().min(2).default(60),
   // Attachments. "memory" keeps files in-process (tests, quick local runs); "s3" uses any
-  // S3-compatible service, MinIO in Docker Compose.
+  // S3-compatible service, SeaweedFS in Docker Compose.
   STORAGE_DRIVER: z.enum(['memory', 's3']).default('memory'),
   S3_ENDPOINT: z.string().url().optional(),
   S3_PUBLIC_ENDPOINT: z.string().url().optional(),
