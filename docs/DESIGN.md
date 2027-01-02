@@ -45,6 +45,10 @@ A socket is only as good as the token that opened it. The gateway reads the toke
 
 The tenant context, composite keys, `FOR UPDATE`, generated `tsvector` column and the `SECURITY DEFINER` invite lookup are the important parts, and an ORM would hide them. On a team I'd consider a typed query builder such as Kysely while keeping the SQL visible.
 
+## Photos
+
+I kept file bytes away from the API entirely. The browser asks for a signed POST form, uploads to storage directly, then tells the API it's done. The signature fixes the size range and the exact image type, so storage itself rejects a 50 MB video. The API still checks the stored object afterwards, because the declared type and size are just what the client said. Until that check passes the row stays `pending` and nobody else sees it. Storage is behind a small interface with an S3 driver and an in-memory one for tests, so the same code runs against SeaweedFS locally and S3 or R2 in production.
+
 ## At 100x scale
 
 - Cache memberships in Redis with explicit invalidation.

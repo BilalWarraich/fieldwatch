@@ -44,6 +44,7 @@ Grafana is at <http://localhost:3001> (dashboard: *Fieldwatch API*), Prometheus 
 - **Dashboard**: open work, overdue, open critical, mean time to resolve, a 14-day reported-vs-resolved chart, severity mix and open work by site.
 - **Notifications** when someone assigns you work or mentions you (`@Lina Qureshi`) in a comment, delivered live to your tabs only, with an unread badge.
 - **CSV export** of the filtered list, streamed in batches from one consistent snapshot, with spreadsheet-formula injection defused.
+- **Photo attachments** on observations. Browsers upload straight to S3-compatible storage with a short-lived signed form that fixes the size limit and image type; the API only signs, then checks the stored object before showing it.
 - **Password reset** by emailed single-use link that expires in an hour and signs the account out everywhere. Emails go through a transactional outbox table.
 - **Audit log** of every change, append-only at the database level.
 - **Search** by full text or by reference (`OBS-12`), filters, and cursor pagination.
@@ -61,6 +62,8 @@ flowchart LR
   NGX --> API2["API replica 2<br/>NestJS"]
   API1 & API2 -- "one transaction per request<br/>SET LOCAL app.org_id" --> PG[("Postgres 16<br/>row-level security")]
   API1 & API2 <-- "Socket.IO adapter pub/sub<br/>presence, rate limits" --> R[("Redis")]
+  SPA -- "signed upload / download" --> S3[("S3-compatible storage<br/>SeaweedFS locally")]
+  API1 & API2 -- "sign, verify, delete" --> S3
   PROM["Prometheus"] -- "scrapes /metrics<br/>(DNS discovery)" --> API1 & API2
   GRAF["Grafana"] --> PROM
 ```
@@ -69,7 +72,7 @@ flowchart LR
 packages/shared   Roles, permission matrix, workflow state machine, zod schemas, API types
 apps/api          NestJS API, SQL migrations, seed, Jest unit + integration tests
 apps/web          React 19 + Vite + Tailwind, Vitest component tests, Playwright e2e
-deploy/           nginx, Prometheus and Grafana provisioning
+deploy/           nginx, SeaweedFS, Prometheus and Grafana provisioning
 ```
 
 The **shared package** is the contract. The API validates request bodies with the same zod schemas the forms use, and both sides import one permission matrix and one workflow definition. The UI uses them to decide what to show; the API uses them to decide what to allow.
@@ -126,16 +129,17 @@ The client patches the React Query cache from event payloads where it can and in
 - **Per-org human references** (`OBS-42`) from a counter on the org row. The row lock serialises creates within one org, which is fine at this write volume and keeps numbers gap-free.
 - **Full-text search** with a generated `tsvector` column and a GIN index.
 - **Plain SQL** with `pg` rather than an ORM, because the RLS context, composite keys and locking are the point and should be visible.
+- **Uploads never pass through the API.** The API signs a POST policy (`content-length-range`, exact `Content-Type`) and records a `pending` row; only after the browser calls `complete` does the API check the stored object's size and type against what was declared and mark it `ready`. Downloads are signed URLs that expire in five minutes, so a copied link stops working.
 - **Audit entries are written in the same transaction** as the change, and the app role is granted `INSERT` and `SELECT` only on that table.
 
 ## Tests
 
 | Suite | What it covers | Runs against |
 | --- | --- | --- |
-| `packages/shared` (Vitest, 22) | Permission matrix, role management, workflow edges, schemas, @mention parsing | Pure functions |
-| `apps/api` unit (Jest, 26) | Auth guard, JWT validation, `If-Match` parsing, cursors, CSV escaping | Mocks |
-| `apps/api` integration (Jest + Supertest, 60) | Auth and token rotation, tenant isolation (API and raw SQL), RBAC, demotion and removal, workflow, concurrency, invites, audit, metrics, Socket.IO rooms and presence, notifications, CSV export, password reset, socket expiry, presence after a crash | Real Postgres and Redis |
-| `apps/web` (Vitest + Testing Library, 20) | Single-flight refresh, conflict handling, downloads, workflow buttons per role, cards, notifications, password reset form | happy-dom |
+| `packages/shared` (Vitest, 24) | Permission matrix, role management, workflow edges, schemas, @mention parsing, attachment limits | Pure functions |
+| `apps/api` unit (Jest, 33) | Auth guard, JWT validation, `If-Match` parsing, cursors, CSV escaping, upload signing, bucket setup | Mocks |
+| `apps/api` integration (Jest + Supertest, 67) | Auth and token rotation, tenant isolation (API and raw SQL), RBAC, demotion and removal, workflow, concurrency, invites, audit, metrics, Socket.IO rooms and presence, notifications, CSV export, password reset, socket expiry, presence after a crash, photo attachments | Real Postgres and Redis |
+| `apps/web` (Vitest + Testing Library, 23) | Single-flight refresh, conflict handling, downloads, workflow buttons per role, cards, notifications, password reset form, photo validation | happy-dom |
 | `apps/web/e2e` (Playwright, 10) | Sign-in, live board across two browsers, full workflow, viewer restrictions, org switching, team and audit pages, CSV download, live notifications, forgot password | Full stack, seeded |
 
 GitHub Actions runs all of it on every push, with Postgres and Redis as service containers, and builds the Docker images.
@@ -187,6 +191,9 @@ All routes are under `/api` and need `Authorization: Bearer <token>` unless mark
 | `GET /members`, `PATCH /members/:userId`, `DELETE /members/:userId` | `member:read`, `member:manage` |
 | `GET, POST /invites`, `DELETE /invites/:id` | `member:manage` |
 | `GET /dashboard` | `observation:read` |
+| `GET, POST /observations/:id/attachments` | `observation:read`, `comment:create` |
+| `POST /attachments/:id/complete` | the uploader only |
+| `DELETE /attachments/:id` | the uploader, or `observation:assign` |
 | `GET /notifications`, `POST /notifications/read` | own notifications only |
 | `GET /audit?cursor` | `audit:read` |
 | `GET /metrics`, `/healthz`, `/readyz` (no `/api` prefix) | public |
@@ -196,7 +203,8 @@ All routes are under `/api` and need `Authorization: Bearer <token>` unless mark
 This is a portfolio project, and some things a production system needs are deliberately out of scope:
 
 - **No email provider.** Password-reset emails are written to an outbox table (`npm run outbox -w @fieldwatch/api` prints them); a worker would deliver them through a provider. Invites still return the accept link for an admin to share.
-- **No photo uploads.** Field reports usually include photos; that would mean object storage, signed upload URLs and image processing.
+- **Photos are stored as uploaded.** There's no resizing, thumbnailing or EXIF stripping (phone photos can carry GPS data), and uploads that are started but never completed aren't cleaned up yet; a bucket lifecycle rule or a sweep job would handle both.
+- **Integration tests use in-memory storage.** The S3 path is covered by unit tests on the signed policy and was checked by hand against SeaweedFS, but CI doesn't run a real upload.
 - **The board loads the 200 most recent items** for the current filters. A large organisation would need per-column pagination.
 - **One region, one database.** RLS on a shared schema is the right model for many small tenants; very large tenants might need their own database.
 - **No MFA or SSO.** The session design leaves room for them.
