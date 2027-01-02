@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AttachmentsModule } from './attachments/attachments.module';
 import { AuthModule } from './auth/auth.module';
 import { DashboardModule } from './dashboard/dashboard.controller';
 import { DbModule } from './db/db.module';
@@ -11,9 +12,10 @@ import { ObservationsModule } from './observations/observations.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { RedisModule } from './redis/redis.module';
 import { SitesModule } from './sites/sites.controller';
+import { StorageModule } from './storage/storage.module';
 
 @Module({
-  imports: [DbModule, RedisModule, MailModule, AuthModule, RealtimeModule, NotificationsModule, ObservationsModule, SitesModule, MembersModule, DashboardModule],
+  imports: [DbModule, RedisModule, MailModule, StorageModule, AuthModule, RealtimeModule, NotificationsModule, ObservationsModule, SitesModule, MembersModule, DashboardModule, AttachmentsModule],
   controllers: [HealthController, MetricsController],
 })
 export class AppModule {}

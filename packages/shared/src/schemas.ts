@@ -95,6 +95,23 @@ export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>;
 
 export const changeRoleSchema = z.object({ role: z.enum(ROLES) });
 
+export const ATTACHMENT_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_ATTACHMENTS_PER_OBSERVATION = 12;
+
+export const createAttachmentSchema = z.object({
+  fileName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    // Keep names readable but harmless wherever they're shown or used in headers.
+    .transform((n) => n.replace(/[^\p{L}\p{N} ._()-]/gu, '_')),
+  contentType: z.enum(ATTACHMENT_TYPES, { message: 'Photos must be JPEG, PNG or WebP' }),
+  size: z.number().int().min(1).max(MAX_ATTACHMENT_BYTES, { message: 'Photos can be up to 10 MB' }),
+});
+export type CreateAttachmentInput = z.infer<typeof createAttachmentSchema>;
+
 export const forgotPasswordSchema = z.object({ email });
 export const resetPasswordSchema = z.object({ token: z.string().min(20).max(200), password });
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;

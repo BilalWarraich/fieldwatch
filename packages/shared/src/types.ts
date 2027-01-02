@@ -111,6 +111,22 @@ export interface DashboardSummary {
   bySite: { siteId: string; name: string; code: string; open: number }[];
 }
 
+export interface Attachment {
+  id: string;
+  fileName: string;
+  contentType: string;
+  size: number;
+  uploadedBy: PersonRef;
+  createdAt: string;
+  /** Short-lived signed link, only on ready attachments. */
+  url?: string;
+}
+
+export interface AttachmentUpload {
+  attachment: Attachment;
+  upload: { url: string; fields: Record<string, string> };
+}
+
 export interface Notification {
   id: string;
   kind: 'assigned' | 'mentioned';
