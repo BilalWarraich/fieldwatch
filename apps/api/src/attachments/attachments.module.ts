@@ -98,8 +98,8 @@ export class AttachmentsService {
     });
   }
 
-  complete(ctx: AuthContext, id: string): Promise<Attachment> {
-    return this.db.tenant(ctx, async (tx) => {
+  async complete(ctx: AuthContext, id: string): Promise<Attachment> {
+    const result = await this.db.tenant(ctx, async (tx) => {
       const row = await this.load(tx, id, true);
       if (row.uploaded_by !== ctx.userId) throw new ForbiddenException('Only the uploader can finish this upload');
       if (row.status === 'ready') return toAttachment(row, await this.storage.presignDownload(row.storage_key, row.file_name));
@@ -107,15 +107,18 @@ export class AttachmentsService {
       const stored = await this.storage.stat(row.storage_key);
       if (!stored) throw new ConflictException('The file has not been uploaded yet');
       if (stored.size !== row.size_bytes || stored.contentType !== row.content_type) {
-        // Don't keep something other than what was declared.
-        await this.storage.delete(row.storage_key);
+        // Don't keep something other than what was declared. Return instead of throwing,
+        // so this delete commits rather than rolling back with the error.
         await tx.query('delete from attachments where id = $1', [id]);
-        throw new UnprocessableEntityException('The uploaded file does not match what was declared');
+        tx.afterCommit(() => this.storage.delete(row.storage_key));
+        return 'mismatch' as const;
       }
       await tx.query(`update attachments set status = 'ready' where id = $1`, [id]);
       await audit(tx, ctx, 'attachment.added', 'observation', row.observation_id, { fileName: row.file_name, size: row.size_bytes });
       return toAttachment({ ...row, status: 'ready' }, await this.storage.presignDownload(row.storage_key, row.file_name));
     });
+    if (result === 'mismatch') throw new UnprocessableEntityException('The uploaded file does not match what was declared');
+    return result;
   }
 
   list(ctx: AuthContext, observationId: string): Promise<Attachment[]> {
