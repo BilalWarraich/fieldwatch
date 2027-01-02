@@ -1,4 +1,4 @@
-# Full stack: Postgres, Redis, two API replicas behind nginx (to show realtime fan-out
+# Full stack: Postgres, Redis, S3-compatible storage (SeaweedFS), two API replicas behind nginx (to show realtime fan-out
 # across instances), the web app, Prometheus and Grafana.
 #
 #   ./scripts/dev-secrets.sh      # writes .env with random local secrets (not committed)
@@ -14,6 +14,13 @@ x-api-env: &api-env
   JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?run ./scripts/dev-secrets.sh first}
   JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?run ./scripts/dev-secrets.sh first}
   WEB_ORIGIN: http://localhost:8080
+  STORAGE_DRIVER: s3
+  S3_ENDPOINT: http://storage:9000
+  # Browsers upload and download photos directly, so signed URLs use the host-facing address.
+  S3_PUBLIC_ENDPOINT: http://localhost:9000
+  S3_BUCKET: attachments
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:?run ./scripts/dev-secrets.sh first}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:?run ./scripts/dev-secrets.sh first}
 
 services:
   postgres:
@@ -36,6 +43,22 @@ services:
       interval: 3s
       retries: 20
 
+  # Photo attachments. Any S3-compatible service works; this one runs as a single container.
+  storage:
+    image: chrislusf/seaweedfs:4.60
+    entrypoint: ["/bin/sh", "/start.sh"]
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?run ./scripts/dev-secrets.sh first}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?run ./scripts/dev-secrets.sh first}
+    volumes:
+      - ./deploy/seaweedfs/start.sh:/start.sh:ro
+      - objects:/data
+    ports: ["9000:9000"]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9000"]
+      interval: 3s
+      retries: 40
+
   # One-shot: apply migrations, create the app role, load demo data.
   migrate:
     build: { context: ., dockerfile: apps/api/Dockerfile }
@@ -53,6 +76,7 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
+      storage: { condition: service_healthy }
 
   web:
     build: { context: ., dockerfile: apps/web/Dockerfile }
@@ -79,3 +103,4 @@ services:
 
 volumes:
   pgdata:
+  objects:
