@@ -12,6 +12,15 @@ const schema = z.object({
   WEB_ORIGIN: z.string().default('http://localhost:5173'),
   LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(10),
   PRESENCE_TTL_SECONDS: z.coerce.number().int().min(2).default(60),
+  // Attachments. "memory" keeps files in-process (tests, quick local runs); "s3" uses any
+  // S3-compatible service, MinIO in Docker Compose.
+  STORAGE_DRIVER: z.enum(['memory', 's3']).default('memory'),
+  S3_ENDPOINT: z.string().url().optional(),
+  S3_PUBLIC_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().default('us-east-1'),
+  S3_BUCKET: z.string().optional(),
+  S3_ACCESS_KEY: z.string().optional(),
+  S3_SECRET_KEY: z.string().optional(),
   LOG_LEVEL: z.string().default('info'),
 });
 
