@@ -1,5 +1,7 @@
 import type {
   AuditEntry,
+  Attachment,
+  AttachmentUpload,
   Comment,
   CreatedInvite,
   CreateObservationInput,
@@ -31,6 +33,7 @@ export const keys = {
   observations: (f?: ObservationFilters) => (f ? ['observations', f] : ['observations']) as readonly unknown[],
   observation: (id: string) => ['observation', id] as const,
   comments: (id: string) => ['comments', id] as const,
+  attachments: (id: string) => ['attachments', id] as const,
   dashboard: () => ['dashboard'] as const,
   sites: () => ['sites'] as const,
   members: () => ['members'] as const,
@@ -68,6 +71,46 @@ export const useObservationPages = (f: ObservationFilters) =>
 
 export const useObservation = (id: string) =>
   useQuery({ queryKey: keys.observation(id), queryFn: () => api<Observation>(`/observations/${id}`) });
+
+/** Download links are signed for five minutes, so refetch a little before they lapse. */
+export const useAttachments = (id: string) =>
+  useQuery({ queryKey: keys.attachments(id), queryFn: () => api<Attachment[]>(`/observations/${id}/attachments`), staleTime: 240_000, refetchInterval: 240_000 });
+
+/**
+ * Three steps: ask the API for a signed upload, send the file straight to storage, then
+ * ask the API to check it. The file never passes through our servers.
+ */
+export async function uploadPhoto(observationId: string, file: File): Promise<Attachment> {
+  const { attachment, upload } = await api<AttachmentUpload>(`/observations/${observationId}/attachments`, {
+    method: 'POST',
+    body: { fileName: file.name, contentType: file.type, size: file.size },
+  });
+  if (upload.url.startsWith('memory://')) {
+    throw new Error('Photo uploads need object storage. Run the API with STORAGE_DRIVER=s3 (Docker Compose does).');
+  }
+  const form = new FormData();
+  for (const [k, v] of Object.entries(upload.fields)) form.append(k, v);
+  form.append('file', file);
+  const res = await fetch(upload.url, { method: 'POST', body: form });
+  if (!res.ok) throw new Error(`Storage refused the upload (${res.status})`);
+  return api<Attachment>(`/attachments/${attachment.id}/complete`, { method: 'POST' });
+}
+
+export function useUploadPhoto(observationId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => uploadPhoto(observationId, file),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.attachments(observationId) }),
+  });
+}
+
+export function useRemoveAttachment(observationId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/attachments/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.attachments(observationId) }),
+  });
+}
 
 export const useComments = (id: string) =>
   useQuery({ queryKey: keys.comments(id), queryFn: () => api<Comment[]>(`/observations/${id}/comments`) });

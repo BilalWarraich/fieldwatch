@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { TransitionButtons } from '../components/ObservationCard';
 import { EditObservationModal, NewObservationModal } from '../components/ObservationForm';
+import { PhotosCard } from '../components/Photos';
 import { Avatar, Button, Card, DueLabel, Empty, ErrorNote, PageHeader, Select, SeverityBadge, Spinner, StatusBadge, Textarea, timeAgo } from '../components/ui';
 import { download } from '../lib/api';
 import { Can, useAuth, useSession } from '../lib/auth';
@@ -167,6 +168,8 @@ export function ObservationDetailPage() {
               <TransitionButtons actor={actor} observation={o} onMove={move} busy={transition.isPending} />
             </div>
           </Card>
+
+          <PhotosCard observationId={o.id} />
 
           <Card className="p-6">
             <h2 className="mb-4 text-sm font-semibold text-slate-900">Activity</h2>
